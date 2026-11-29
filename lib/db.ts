@@ -252,6 +252,8 @@ CREATE TABLE IF NOT EXISTS trusted_devices (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS trusted_devices_user_id ON trusted_devices (user_id);
+
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS starts_on date;
 `;
 
 

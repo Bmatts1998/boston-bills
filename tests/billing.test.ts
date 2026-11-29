@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { billStatus, nextDueKey, presentBills, summarize } from "../lib/billing.ts";
+import { billStatus, nextDueDate, nextDueKey, presentBills, summarize } from "../lib/billing.ts";
 import { chartCoordinates } from "../lib/chart.ts";
 import { daysInMonth } from "../lib/dates.ts";
 import { sessionCookieOptions } from "../lib/auth.ts";
@@ -90,4 +90,41 @@ test("chart keeps a flat line and puts larger values higher", () => {
   assert.ok(Number.isFinite(flat[0].y));
   const rising = chartCoordinates([0, 100]);
   assert.ok(rising[1].y < rising[0].y);
+});
+
+test("new bills are not overdue for a cycle before they started", () => {
+  const today = { year: 2026, month: 11, day: 29 };
+  const started = { year: 2026, month: 11, day: 29 };
+
+  assert.equal(billStatus(1, false, today, started), "upcoming");
+  assert.deepEqual(nextDueDate(1, false, today, started), { year: 2026, month: 12, day: 1 });
+  assert.equal(nextDueKey(1, false, today, started), 20261201);
+
+  assert.equal(billStatus(15, false, today, started), "upcoming");
+  assert.deepEqual(nextDueDate(15, false, today, started), { year: 2026, month: 12, day: 15 });
+
+  assert.equal(billStatus(30, false, today, started), "due_soon");
+  assert.deepEqual(nextDueDate(30, false, today, started), { year: 2026, month: 11, day: 30 });
+
+  assert.equal(billStatus(1, false, today, null), "overdue");
+  assert.equal(billStatus(1, true, today, null), "paid");
+
+  const bills = presentBills(
+    [
+      { name: "New membership", dueDay: 1, amountCents: 2000, paid: false, startsOn: "2026-11-29" },
+      { name: "Existing", dueDay: 1, amountCents: 1000, paid: true },
+    ],
+    today,
+  );
+  const blink = bills.find((bill) => bill.name === "New membership");
+  const existing = bills.find((bill) => bill.name === "Existing");
+  assert.ok(blink && existing);
+  assert.equal(existing.status, "paid");
+  assert.equal(blink.status, "upcoming");
+  assert.deepEqual(blink.nextDue, { year: 2026, month: 12, day: 1 });
+  const summary = summarize(bills);
+  assert.equal(summary.due, 1000);
+  assert.equal(summary.paid, 1000);
+  assert.equal(summary.left, 0);
+  assert.equal(summary.next?.name, "New membership");
 });

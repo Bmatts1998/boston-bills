@@ -1,6 +1,7 @@
 import { budgetScopeUserId, canManageBudget, type User } from "./auth";
 import { getPool } from "./db";
-import { clampDay, isoDate, timeZone, todayInZone, type YMD } from "./dates";
+import { cycleActive } from "./billing";
+import { clampDay, isoDate, parseISODate, timeZone, todayInZone, type YMD } from "./dates";
 import { NotFoundError } from "./errors";
 import { isUuid } from "./validators";
 
@@ -13,6 +14,7 @@ export type BillRecord = {
   autopay: boolean;
   paidFrom: string | null;
   paidAt: string | null;
+  startsOn: string | null;
 };
 
 type BillRow = {
@@ -24,6 +26,7 @@ type BillRow = {
   autopay: boolean;
   paid_from: string | null;
   paid_at: Date | null;
+  starts_on: string | Date | null;
 };
 
 function toBill(row: BillRow): BillRecord {
@@ -36,6 +39,7 @@ function toBill(row: BillRow): BillRecord {
     autopay: row.autopay,
     paidFrom: row.paid_from,
     paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+    startsOn: parseISODate(row.starts_on) ? isoDate(parseISODate(row.starts_on) as YMD) : null,
   };
 }
 
@@ -50,13 +54,14 @@ export async function applyAutopay(
   today = todayInZone(),
 ): Promise<void> {
   if (year !== today.year || month !== today.month) return;
-  const due = await getPool().query<{ id: string; due_day: number }>(
-    `SELECT id, due_day FROM bills WHERE autopay = true AND user_id = $1`,
+  const due = await getPool().query<{ id: string; due_day: number; starts_on: string | Date | null }>(
+    `SELECT id, due_day, starts_on FROM bills WHERE autopay = true AND user_id = $1`,
     [userId],
   );
   for (const bill of due.rows) {
     const day = clampDay(year, month, bill.due_day);
     if (today.day < day) continue;
+    if (!cycleActive(year, month, bill.due_day, parseISODate(bill.starts_on))) continue;
     await getPool().query(
       `INSERT INTO payments (bill_id, year, month, paid_at)
        SELECT $1, $2, $3, (($4::date + time '12:00') AT TIME ZONE $5)
@@ -83,7 +88,7 @@ export async function listBills(
     await applyAutopay(ownerId, year, month, current);
   }
   const result = await getPool().query<BillRow>(
-    `SELECT b.id, b.name, b.amount_cents, b.due_day, b.pay_url, b.autopay, b.paid_from, p.paid_at
+    `SELECT b.id, b.name, b.amount_cents, b.due_day, b.pay_url, b.autopay, b.paid_from, p.paid_at, b.starts_on
      FROM bills b
      LEFT JOIN payments p
        ON p.bill_id = b.id AND p.year = $1 AND p.month = $2
@@ -97,7 +102,7 @@ export async function getBill(user: User, id: string): Promise<BillRecord | null
   if (!isUuid(id)) return null;
   if (!canManageBudget(user)) return null;
   const result = await getPool().query<BillRow>(
-    `SELECT id, name, amount_cents, due_day, pay_url, autopay, paid_from, NULL::timestamptz AS paid_at
+    `SELECT id, name, amount_cents, due_day, pay_url, autopay, paid_from, NULL::timestamptz AS paid_at, starts_on
      FROM bills WHERE id = $1 AND user_id = $2`,
     [id, user.id],
   );
@@ -139,9 +144,9 @@ export async function saveBill(
     return;
   }
   await getPool().query(
-    `INSERT INTO bills (user_id, name, amount_cents, due_day, pay_url, autopay, paid_from)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [user.id, input.name, input.amountCents, input.dueDay, input.payUrl, input.autopay, input.paidFrom],
+    `INSERT INTO bills (user_id, name, amount_cents, due_day, pay_url, autopay, paid_from, starts_on)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date)`,
+    [user.id, input.name, input.amountCents, input.dueDay, input.payUrl, input.autopay, input.paidFrom, isoDate(todayInZone())],
   );
 }
 

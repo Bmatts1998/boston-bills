@@ -125,3 +125,23 @@ export function formatISODate(isoDate: string): string {
 export function isoDate(ymd: YMD): string {
   return monthParam(ymd.year, ymd.month) + "-" + String(ymd.day).padStart(2, "0");
 }
+
+export function parseISODate(value: string | Date | null | undefined): YMD | null {
+  if (!value) return null;
+  const raw = typeof value === "string" ? value.slice(0, 10) : isoDate(todayInZone(value, "UTC"));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const year = Number(raw.slice(0, 4));
+  const month = Number(raw.slice(5, 7));
+  const day = Number(raw.slice(8, 10));
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { year, month, day };
+}
+
+export function dueDateInMonth(year: number, month: number, dueDay: number): YMD {
+  return { year, month, day: clampDay(year, month, dueDay) };
+}
+
+export function formatDueLabel(due: YMD, today: YMD): string {
+  if (due.year === today.year && due.month === today.month) return `the ${ordinal(due.day)}`;
+  return formatISODate(isoDate(due));
+}

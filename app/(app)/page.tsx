@@ -5,7 +5,7 @@ import { canManageBudget, canSeeBills, ownerName } from "@/lib/auth";
 import { presentBills, summarize } from "@/lib/billing";
 import { listBills } from "@/lib/bills";
 import { requireUser } from "@/lib/current-user";
-import { formatMonth, ordinal, todayInZone } from "@/lib/dates";
+import { formatDueLabel, formatMonth, todayInZone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 
 export default async function HomePage() {
@@ -52,7 +52,7 @@ export default async function HomePage() {
           <p className="mt-3 text-base">
             Next ·{" "}
             {summary.next
-              ? `${summary.next.name}, the ${ordinal(summary.next.dueDay)}${
+              ? `${summary.next.name}, ${formatDueLabel(summary.next.nextDue, today)}${
                   summary.next.status === "overdue" ? ", overdue" : ""
                 }`
               : "All caught up"}

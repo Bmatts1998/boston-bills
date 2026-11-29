@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { canSeeBills } from "@/lib/auth";
+import { cycleActive } from "@/lib/billing";
 import { listBills } from "@/lib/bills";
 import { requireUser } from "@/lib/current-user";
 import {
@@ -8,6 +9,7 @@ import {
   formatPaid,
   monthParam,
   ordinal,
+  parseISODate,
   parseMonthParam,
   todayInZone,
 } from "@/lib/dates";
@@ -33,9 +35,11 @@ export default async function HistoryPage({
   const today = todayInZone();
   const { month: monthValue } = await searchParams;
   const selected = parseMonthParam(monthValue, today);
-  const bills = (await listBills(user, selected.year, selected.month)).sort(
-    (a, b) => a.dueDay - b.dueDay || a.name.localeCompare(b.name),
-  );
+  const bills = (await listBills(user, selected.year, selected.month))
+    .filter((bill) =>
+      cycleActive(selected.year, selected.month, bill.dueDay, parseISODate(bill.startsOn)),
+    )
+    .sort((a, b) => a.dueDay - b.dueDay || a.name.localeCompare(b.name));
   const previous = addMonths(selected.year, selected.month, -1);
   const next = addMonths(selected.year, selected.month, 1);
   const atCurrent = selected.year === today.year && selected.month === today.month;

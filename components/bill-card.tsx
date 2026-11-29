@@ -4,7 +4,7 @@ import { MarkPaidButton } from "@/components/mark-paid";
 import type { PresentedBill } from "@/lib/billing";
 import { STATUS_LABEL } from "@/lib/billing";
 import type { BillRecord } from "@/lib/bills";
-import { formatPaid, ordinal } from "@/lib/dates";
+import { formatDueLabel, formatPaid, todayInZone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { safePayUrl } from "@/lib/validators";
 import { cn } from "cn";
@@ -29,7 +29,7 @@ export function BillCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold tracking-tight">{bill.name}</h2>
-          <p className="mt-1 text-base text-muted-foreground">Due the {ordinal(bill.dueDay)}</p>
+          <p className="mt-1 text-base text-muted-foreground">Due {formatDueLabel(bill.nextDue, todayInZone())}</p>
           {bill.paidFrom ? (
             <p className="mt-1 text-sm text-muted-foreground">Paid from {bill.paidFrom}</p>
           ) : null}
