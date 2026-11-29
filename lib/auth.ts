@@ -6,16 +6,30 @@ import {
   loadSeedFromEnv,
 } from "./constants";
 import { isoDate, todayInZone } from "./dates";
+import {
+  createPendingAuth,
+  createTrustedDevice,
+  sendEmailCode,
+  trustedDeviceUserId,
+} from "./codes";
 import { getPool, withTransaction } from "./db";
 import { AppError } from "./errors";
+import { mailConfigured } from "./mail";
 import { parseDisplayName, parsePassword } from "./validators";
+
+export type Role = "owner" | "member" | "family";
 
 export type User = {
   id: string;
   displayName: string;
-  role: "owner" | "member";
+  role: Role;
   canViewBills: boolean;
+  email: string | null;
+  emailVerified: boolean;
 };
+
+export const PENDING_COOKIE = "bills_pending";
+export const TRUSTED_COOKIE = "bills_trusted";
 
 export const COOKIE_NAME = "bills_session";
 const NINETY_DAYS = 60 * 60 * 24 * 90;
@@ -66,39 +80,69 @@ function dummyPasswordHash(): Promise<string> {
   return dummyHash;
 }
 
+export function canManageBudget(user: User): boolean {
+  return user.role === "owner" || user.role === "family";
+}
+
 export function canSeeBills(user: User): boolean {
-  return user.role === "owner" || user.canViewBills;
+  return canManageBudget(user) || user.canViewBills;
+}
+
+export function requiresEmailVerification(user: Pick<User, "role" | "emailVerified">): boolean {
+  return user.role !== "owner" && !user.emailVerified;
+}
+
+export async function ownerId(): Promise<string | null> {
+  const result = await getPool().query<{ id: string }>(
+    `SELECT id FROM users WHERE role = 'owner' LIMIT 1`,
+  );
+  return result.rows[0]?.id ?? null;
+}
+
+export async function budgetScopeUserId(user: User): Promise<string | null> {
+  if (canManageBudget(user)) return user.id;
+  if (user.role === "member" && user.canViewBills) return ownerId();
+  return null;
 }
 
 type UserRow = {
   id: string;
   display_name: string;
-  role: "owner" | "member";
+  role: Role;
   can_view_bills: boolean;
+  email: string | null;
+  email_verified_at: Date | null;
 };
 
-function toUser(row: UserRow): User {
+export function toUser(row: UserRow): User {
   return {
     id: row.id,
     displayName: row.display_name,
     role: row.role,
     canViewBills: row.can_view_bills,
+    email: row.email,
+    emailVerified: row.email_verified_at != null,
   };
 }
+
+const USER_COLUMNS = `id, display_name, role, can_view_bills, email, email_verified_at`;
 
 export async function userFromSessionToken(
   token: string | undefined | null,
 ): Promise<User | null> {
   if (!token) return null;
   const result = await getPool().query<UserRow>(
-    `SELECT u.id, u.display_name, u.role, u.can_view_bills
+    `SELECT u.id, u.display_name, u.role, u.can_view_bills, u.email, u.email_verified_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 AND s.expires_at > now()`,
     [hashToken(token)],
   );
   const row = result.rows[0];
-  return row ? toUser(row) : null;
+  if (!row) return null;
+  const user = toUser(row);
+  if (requiresEmailVerification(user)) return null;
+  return user;
 }
 
 export async function createSession(userId: string): Promise<string> {
@@ -155,9 +199,9 @@ export async function createOwner(
     if ((alreadySeeded.rowCount ?? 0) === 0) {
       for (const bill of seed.bills) {
         await client.query(
-          `INSERT INTO bills (name, amount_cents, due_day, pay_url, autopay, paid_from)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [bill.name, bill.amountCents, bill.dueDay, bill.payUrl, bill.autopay, bill.paidFrom],
+          `INSERT INTO bills (user_id, name, amount_cents, due_day, pay_url, autopay, paid_from)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [id, bill.name, bill.amountCents, bill.dueDay, bill.payUrl, bill.autopay, bill.paidFrom],
         );
       }
       await client.query(
@@ -175,8 +219,8 @@ export async function createOwner(
     if ((assetsSeeded.rowCount ?? 0) === 0) {
       for (const asset of seed.assets) {
         await client.query(
-          `INSERT INTO assets (name, category, value_cents, notes) VALUES ($1, $2, $3, $4)`,
-          [asset.name, asset.category, asset.valueCents, asset.notes],
+          `INSERT INTO assets (user_id, name, category, value_cents, notes) VALUES ($1, $2, $3, $4, $5)`,
+          [id, asset.name, asset.category, asset.valueCents, asset.notes],
         );
       }
       await client.query(
@@ -194,9 +238,9 @@ export async function createOwner(
     if ((cashSeeded.rowCount ?? 0) === 0) {
       for (const account of seed.cash) {
         await client.query(
-          `INSERT INTO cash_accounts (name, balance_cents, account_kind, apy_bps, notes)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [account.name, account.balanceCents, account.accountKind, account.apyBps, account.notes],
+          `INSERT INTO cash_accounts (user_id, name, balance_cents, account_kind, apy_bps, notes)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [id, account.name, account.balanceCents, account.accountKind, account.apyBps, account.notes],
         );
       }
       await client.query(
@@ -214,8 +258,8 @@ export async function createOwner(
     if ((debtsSeeded.rowCount ?? 0) === 0) {
       for (const debt of seed.debts) {
         await client.query(
-          `INSERT INTO liabilities (name, balance_cents, notes) VALUES ($1, $2, $3)`,
-          [debt.name, debt.balanceCents, debt.notes],
+          `INSERT INTO liabilities (user_id, name, balance_cents, notes) VALUES ($1, $2, $3, $4)`,
+          [id, debt.name, debt.balanceCents, debt.notes],
         );
       }
       await client.query(
@@ -227,24 +271,26 @@ export async function createOwner(
     if (seededNetWorth) {
       const totals = await client.query<{ assets: string; cash: string; liabilities: string }>(
         `SELECT
-           COALESCE((SELECT SUM(value_cents) FROM assets), 0)::text AS assets,
-           COALESCE((SELECT SUM(balance_cents) FROM cash_accounts), 0)::text AS cash,
-           COALESCE((SELECT SUM(balance_cents) FROM liabilities), 0)::text AS liabilities`,
+           COALESCE((SELECT SUM(value_cents) FROM assets WHERE user_id = $1), 0)::text AS assets,
+           COALESCE((SELECT SUM(balance_cents) FROM cash_accounts WHERE user_id = $1), 0)::text AS cash,
+           COALESCE((SELECT SUM(balance_cents) FROM liabilities WHERE user_id = $1), 0)::text AS liabilities`,
+        [id],
       );
       const assetsCents = Number(totals.rows[0].assets);
       const cashCents = Number(totals.rows[0].cash);
       const liabilitiesCents = Number(totals.rows[0].liabilities);
       await client.query(
         `INSERT INTO net_worth_snapshots
-           (taken_on, assets_cents, cash_cents, liabilities_cents, net_worth_cents)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (taken_on) DO UPDATE SET
+           (user_id, taken_on, assets_cents, cash_cents, liabilities_cents, net_worth_cents)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (user_id, taken_on) DO UPDATE SET
            assets_cents = EXCLUDED.assets_cents,
            cash_cents = EXCLUDED.cash_cents,
            liabilities_cents = EXCLUDED.liabilities_cents,
            net_worth_cents = EXCLUDED.net_worth_cents,
            recorded_at = now()`,
         [
+          id,
           isoDate(todayInZone()),
           assetsCents,
           cashCents,
@@ -282,12 +328,14 @@ export async function ensureOwnerFromEnv(): Promise<void> {
 
 export type LoginResult =
   | { ok: true; token: string }
+  | { ok: true; pendingToken: string; emailMasked: string }
   | { ok: false; error: string };
 
 export async function login(
-  name: string,
+  nameOrEmail: string,
   password: string,
   ip: string,
+  trustedToken?: string | null,
 ): Promise<LoginResult> {
   const ipHash = hashIp(ip);
   await getPool().query(
@@ -305,15 +353,17 @@ export async function login(
     };
   }
 
-  const displayName = name.trim().replace(/\s+/g, " ");
+  const value = nameOrEmail.trim().replace(/\s+/g, " ");
   const passwordOk = password.length > 0 && password.length <= 200;
-  const nameOk = displayName.length > 0 && displayName.length <= 40;
-  const found = nameOk
-    ? await getPool().query<{ id: string; password_hash: string }>(
-        `SELECT id, password_hash FROM users WHERE lower(display_name) = lower($1)`,
-        [displayName],
+  const valueOk = value.length > 0 && value.length <= 254;
+  const found = valueOk
+    ? await getPool().query<UserRow & { password_hash: string }>(
+        value.includes("@")
+          ? `SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(email) = lower($1)`
+          : `SELECT ${USER_COLUMNS}, password_hash FROM users WHERE lower(display_name) = lower($1)`,
+        [value.includes("@") ? value.toLowerCase() : value],
       )
-    : { rows: [] as { id: string; password_hash: string }[] };
+    : { rows: [] as (UserRow & { password_hash: string })[] };
 
   const row = found.rows[0];
   const hash = row?.password_hash ?? (await dummyPasswordHash());
@@ -324,8 +374,37 @@ export async function login(
   }
 
   await getPool().query(`DELETE FROM login_attempts WHERE ip_hash = $1`, [ipHash]);
-  const token = await createSession(row.id);
+  const user = toUser(row);
+
+  if (requiresEmailVerification(user)) {
+    if (user.email && mailConfigured()) {
+      const sent = await sendEmailCode(user.id, user.email, "signup");
+      const pendingToken = await createPendingAuth(user.id, "signup");
+      return { ok: true, pendingToken, emailMasked: sent.emailMasked };
+    }
+    return {
+      ok: false,
+      error: "This account isn’t active yet. Finish the email code from your invite first.",
+    };
+  }
+
+  if (user.emailVerified && user.email && mailConfigured()) {
+    const trustedUser = await trustedDeviceUserId(trustedToken);
+    if (trustedUser === user.id) {
+      const token = await createSession(user.id);
+      return { ok: true, token };
+    }
+    const sent = await sendEmailCode(user.id, user.email, "login");
+    const pendingToken = await createPendingAuth(user.id, "login");
+    return { ok: true, pendingToken, emailMasked: sent.emailMasked };
+  }
+
+  const token = await createSession(user.id);
   return { ok: true, token };
+}
+
+export async function issueTrustedDevice(userId: string): Promise<string> {
+  return createTrustedDevice(userId);
 }
 
 export async function changePassword(
@@ -349,4 +428,55 @@ export async function changePassword(
     userId,
   ]);
   await getPool().query(`DELETE FROM sessions WHERE user_id = $1`, [userId]);
+}
+
+export async function getUserById(id: string): Promise<User | null> {
+  const result = await getPool().query<UserRow>(
+    `SELECT ${USER_COLUMNS} FROM users WHERE id = $1`,
+    [id],
+  );
+  const row = result.rows[0];
+  return row ? toUser(row) : null;
+}
+
+export async function emailInUse(email: string, exceptUserId?: string): Promise<boolean> {
+  const result = await getPool().query<{ n: number }>(
+    exceptUserId
+      ? `SELECT count(*)::int AS n FROM users WHERE lower(email) = lower($1) AND id <> $2`
+      : `SELECT count(*)::int AS n FROM users WHERE lower(email) = lower($1)`,
+    exceptUserId ? [email, exceptUserId] : [email],
+  );
+  return (result.rows[0]?.n ?? 0) > 0;
+}
+
+export async function markEmailVerified(userId: string, email: string): Promise<void> {
+  await getPool().query(
+    `UPDATE users
+     SET email = $2, email_verified_at = now()
+     WHERE id = $1`,
+    [userId, email],
+  );
+}
+
+export function mailReadyForUser(user: Pick<User, "email" | "emailVerified">): boolean {
+  return Boolean(user.emailVerified && user.email && mailConfigured());
+}
+
+export type MailStatus = {
+  configured: boolean;
+  hasEmail: boolean;
+  emailVerified: boolean;
+  email: string | null;
+  twoFactorEnabled: boolean;
+};
+
+export function mailStatus(user: User): MailStatus {
+  const configured = mailConfigured();
+  return {
+    configured,
+    hasEmail: Boolean(user.email),
+    emailVerified: user.emailVerified,
+    email: user.email,
+    twoFactorEnabled: Boolean(configured && user.emailVerified && user.email),
+  };
 }

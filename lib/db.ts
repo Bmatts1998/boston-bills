@@ -139,6 +139,122 @@ CREATE TABLE IF NOT EXISTS app_flags (
 );
 `;
 
+const MIGRATE_SQL = `
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON c.conrelid = t.oid
+    WHERE t.relname = 'users' AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%role%'
+  LOOP
+    EXECUTE format('ALTER TABLE users DROP CONSTRAINT IF EXISTS %I', r.conname);
+  END LOOP;
+END $$;
+ALTER TABLE users ADD CONSTRAINT users_role_check
+  CHECK (role IN ('owner', 'member', 'family'));
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_length;
+ALTER TABLE users ADD CONSTRAINT users_email_length
+  CHECK (email IS NULL OR char_length(email) BETWEEN 3 AND 254);
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower
+  ON users (lower(email)) WHERE email IS NOT NULL;
+
+ALTER TABLE invites ADD COLUMN IF NOT EXISTS kind text;
+UPDATE invites SET kind = 'viewer' WHERE kind IS NULL;
+ALTER TABLE invites ALTER COLUMN kind SET DEFAULT 'viewer';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM invites WHERE kind IS NULL) THEN
+    ALTER TABLE invites ALTER COLUMN kind SET NOT NULL;
+  END IF;
+END $$;
+ALTER TABLE invites DROP CONSTRAINT IF EXISTS invites_kind_check;
+ALTER TABLE invites ADD CONSTRAINT invites_kind_check
+  CHECK (kind IN ('viewer', 'family'));
+
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users (id) ON DELETE CASCADE;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users (id) ON DELETE CASCADE;
+ALTER TABLE cash_accounts ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users (id) ON DELETE CASCADE;
+ALTER TABLE liabilities ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users (id) ON DELETE CASCADE;
+ALTER TABLE net_worth_snapshots ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES users (id) ON DELETE CASCADE;
+
+UPDATE bills SET user_id = (SELECT id FROM users WHERE role = 'owner' LIMIT 1)
+  WHERE user_id IS NULL AND EXISTS (SELECT 1 FROM users WHERE role = 'owner');
+UPDATE assets SET user_id = (SELECT id FROM users WHERE role = 'owner' LIMIT 1)
+  WHERE user_id IS NULL AND EXISTS (SELECT 1 FROM users WHERE role = 'owner');
+UPDATE cash_accounts SET user_id = (SELECT id FROM users WHERE role = 'owner' LIMIT 1)
+  WHERE user_id IS NULL AND EXISTS (SELECT 1 FROM users WHERE role = 'owner');
+UPDATE liabilities SET user_id = (SELECT id FROM users WHERE role = 'owner' LIMIT 1)
+  WHERE user_id IS NULL AND EXISTS (SELECT 1 FROM users WHERE role = 'owner');
+UPDATE net_worth_snapshots SET user_id = (SELECT id FROM users WHERE role = 'owner' LIMIT 1)
+  WHERE user_id IS NULL AND EXISTS (SELECT 1 FROM users WHERE role = 'owner');
+
+ALTER TABLE net_worth_snapshots DROP CONSTRAINT IF EXISTS net_worth_snapshots_taken_on_key;
+DROP INDEX IF EXISTS net_worth_snapshots_taken_on_key;
+CREATE UNIQUE INDEX IF NOT EXISTS net_worth_snapshots_user_taken_on
+  ON net_worth_snapshots (user_id, taken_on);
+
+CREATE INDEX IF NOT EXISTS bills_user_id ON bills (user_id);
+CREATE INDEX IF NOT EXISTS assets_user_id ON assets (user_id);
+CREATE INDEX IF NOT EXISTS cash_accounts_user_id ON cash_accounts (user_id);
+CREATE INDEX IF NOT EXISTS liabilities_user_id ON liabilities (user_id);
+CREATE INDEX IF NOT EXISTS net_worth_snapshots_user_id ON net_worth_snapshots (user_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM bills WHERE user_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM assets WHERE user_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM cash_accounts WHERE user_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM liabilities WHERE user_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM net_worth_snapshots WHERE user_id IS NULL)
+  THEN
+    ALTER TABLE bills ALTER COLUMN user_id SET NOT NULL;
+    ALTER TABLE assets ALTER COLUMN user_id SET NOT NULL;
+    ALTER TABLE cash_accounts ALTER COLUMN user_id SET NOT NULL;
+    ALTER TABLE liabilities ALTER COLUMN user_id SET NOT NULL;
+    ALTER TABLE net_worth_snapshots ALTER COLUMN user_id SET NOT NULL;
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS email_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  email text NOT NULL,
+  purpose text NOT NULL CHECK (purpose IN ('signup', 'login', 'verify_email')),
+  code_hash text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS email_codes_user_purpose ON email_codes (user_id, purpose, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS pending_auth (
+  token_hash text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  purpose text NOT NULL CHECK (purpose IN ('signup', 'login', 'verify_email')),
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pending_auth_user_id ON pending_auth (user_id);
+CREATE INDEX IF NOT EXISTS pending_auth_expires_at ON pending_auth (expires_at);
+
+CREATE TABLE IF NOT EXISTS trusted_devices (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS trusted_devices_user_id ON trusted_devices (user_id);
+`;
+
+
 const globalForPg = globalThis as unknown as { pool?: pg.Pool };
 
 function sslOption(connectionString: string): pg.PoolConfig["ssl"] {
@@ -173,6 +289,14 @@ export function getPool(): pg.Pool {
   return pool;
 }
 
+export async function closePool(): Promise<void> {
+  const pool = globalForPg.pool;
+  if (!pool) return;
+  globalForPg.pool = undefined;
+  await pool.end();
+}
+
+
 pg.types.setTypeParser(1082, (value) => value);
 
 export async function withTransaction<T>(
@@ -202,6 +326,7 @@ export async function applySchema(): Promise<void> {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(841223)");
     await client.query(SCHEMA_SQL);
+    await client.query(MIGRATE_SQL);
     await client.query("COMMIT");
   } catch (error) {
     try {

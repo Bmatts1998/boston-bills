@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { BillCard } from "@/components/bill-card";
-import { canSeeBills, ownerName } from "@/lib/auth";
+import { canManageBudget, canSeeBills, ownerName } from "@/lib/auth";
 import { presentBills, summarize } from "@/lib/billing";
 import { listBills } from "@/lib/bills";
 import { requireUser } from "@/lib/current-user";
@@ -24,13 +24,13 @@ export default async function HomePage() {
   }
 
   const today = todayInZone();
-  const records = await listBills(today.year, today.month);
+  const records = await listBills(user, today.year, today.month);
   const bills = presentBills(
     records.map((bill) => ({ ...bill, paid: bill.paidAt != null })),
     today,
   );
   const summary = summarize(bills);
-  const owner = user.role === "owner";
+  const canEdit = canManageBudget(user);
 
   return (
     <div className="flex flex-col gap-4 pt-2">
@@ -68,12 +68,12 @@ export default async function HomePage() {
         </p>
       ) : null}
 
-      {!owner ? (
+      {!canEdit ? (
         <p className="rounded-xl bg-secondary px-3 py-2 text-sm">View only</p>
       ) : null}
 
       <div className="flex gap-3">
-        {owner ? (
+        {canEdit ? (
           <Link
             href="/bills/new"
             className={buttonVariants({ className: "h-12 flex-1 text-base" })}
@@ -94,7 +94,7 @@ export default async function HomePage() {
 
       <div className="flex flex-col gap-3">
         {bills.map((bill) => (
-          <BillCard key={bill.id} bill={bill} owner={owner} />
+          <BillCard key={bill.id} bill={bill} owner={canEdit} />
         ))}
       </div>
     </div>

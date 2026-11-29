@@ -8,9 +8,17 @@ import {
   COOKIE_NAME,
   createSession,
   deleteSession,
+  emailInUse,
+  PENDING_COOKIE,
   sessionCookieOptions,
 } from "@/lib/auth";
 import { deleteBill, saveBill, setBillPaid } from "@/lib/bills";
+import {
+  createPendingAuth,
+  pendingCookieOptions,
+  sendEmailCode,
+} from "@/lib/codes";
+import { requireBudgetUser, requireOwner, requireUser } from "@/lib/current-user";
 import { todayInZone, formatWhen } from "@/lib/dates";
 import { type ActionState } from "@/lib/errors";
 import { publicOrigin } from "@/lib/http";
@@ -19,12 +27,14 @@ import {
   revokeInvite,
   setMemberAccess,
 } from "@/lib/invites";
-import { requireOwner, requireUser } from "@/lib/current-user";
+import { mailConfigured } from "@/lib/mail";
 import { runAction } from "@/lib/run-action";
 import {
   parseAmountToCents,
   parseBillName,
   parseDueDay,
+  parseEmail,
+  parseInviteKind,
   parsePaidFrom,
   parsePassword,
   parsePayUrl,
@@ -35,7 +45,7 @@ export async function saveBillAction(
   formData: FormData,
 ): Promise<ActionState> {
   return runAction(async () => {
-    const user = await requireOwner();
+    const user = await requireBudgetUser();
     const id = String(formData.get("id") ?? "");
     await saveBill(user, {
       id: id || undefined,
@@ -54,7 +64,7 @@ export async function saveBillAction(
 
 export async function deleteBillAction(formData: FormData): Promise<void> {
   await runAction(async () => {
-    const user = await requireOwner();
+    const user = await requireBudgetUser();
     await deleteBill(user, String(formData.get("id") ?? ""));
     revalidatePath("/");
     revalidatePath("/history");
@@ -67,7 +77,7 @@ export async function togglePaidAction(
   formData: FormData,
 ): Promise<ActionState> {
   return runAction(async () => {
-    const user = await requireOwner();
+    const user = await requireBudgetUser();
     const today = todayInZone();
     await setBillPaid(
       user,
@@ -88,6 +98,7 @@ export async function logoutAction(): Promise<void> {
     const token = jar.get(COOKIE_NAME)?.value;
     await deleteSession(token);
     jar.set(COOKIE_NAME, "", sessionCookieOptions(0));
+    jar.set(PENDING_COOKIE, "", { ...pendingCookieOptions(), maxAge: 0 });
     redirect("/login");
   });
 }
@@ -111,11 +122,12 @@ export async function changePasswordAction(
 
 export async function createInviteAction(
   _prev: ActionState,
-  _formData: FormData,
+  formData: FormData,
 ): Promise<ActionState> {
   return runAction(async () => {
     const user = await requireOwner();
-    const invite = await createInvite(user);
+    const kind = parseInviteKind(String(formData.get("kind") ?? "viewer"));
+    const invite = await createInvite(user, kind);
     const origin = publicOrigin(await headers());
     revalidatePath("/settings");
     return {
@@ -144,4 +156,32 @@ export async function accessAction(formData: FormData): Promise<void> {
     revalidatePath("/settings");
     revalidatePath("/");
   });
+}
+
+export async function requestEmailCodeAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction(async () => {
+    const user = await requireUser();
+    if (!mailConfigured()) {
+      return {
+        error:
+          "Email sending isn’t set up yet. Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and MAIL_FROM on the server, then try again.",
+      };
+    }
+    const email = parseEmail(String(formData.get("email") ?? user.email ?? ""));
+    if (await emailInUse(email, user.id)) {
+      return { error: "That email is already in use. Choose another." };
+    }
+    const sent = await sendEmailCode(user.id, email, "verify_email");
+    const jar = await cookies();
+    jar.set(PENDING_COOKIE, await createPendingAuth(user.id, "verify_email"), pendingCookieOptions());
+    return {
+      needsCode: true,
+      emailMasked: sent.emailMasked,
+      purpose: "verify_email",
+      ok: `A code was sent to ${sent.emailMasked}.`,
+    };
+  }, "Couldn’t send that email. Try again.");
 }

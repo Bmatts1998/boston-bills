@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireOwner } from "@/lib/current-user";
+import { requireBudgetUser } from "@/lib/current-user";
 import { NotFoundError, type ActionState } from "@/lib/errors";
 import {
   deleteOwnedItem,
@@ -33,7 +33,7 @@ export async function saveItemAction(
   formData: FormData,
 ): Promise<ActionState> {
   return runAction(async () => {
-    const user = await requireOwner();
+    const user = await requireBudgetUser();
     const kind = kindOf(String(formData.get("kind") ?? ""));
     const id = String(formData.get("id") ?? "");
     const name = parseItemName(String(formData.get("name") ?? ""));
@@ -73,7 +73,7 @@ export async function updateValueAction(
   formData: FormData,
 ): Promise<ActionState> {
   return runAction(async () => {
-    const user = await requireOwner();
+    const user = await requireBudgetUser();
     const kind = kindOf(String(formData.get("kind") ?? ""));
     const id = String(formData.get("id") ?? "");
     const amount = parseRequiredCents(String(formData.get("value") ?? ""));
@@ -87,7 +87,7 @@ export async function updateValueAction(
 
 export async function deleteItemAction(formData: FormData): Promise<void> {
   await runAction(async () => {
-    const user = await requireOwner();
+    const user = await requireBudgetUser();
     const kind = kindOf(String(formData.get("kind") ?? ""));
     await deleteOwnedItem(user, kind, String(formData.get("id") ?? ""));
     revalidatePath("/net-worth");

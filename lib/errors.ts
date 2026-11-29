@@ -17,4 +17,7 @@ export type ActionState = {
   ok?: string;
   inviteUrl?: string;
   expiresLabel?: string;
+  needsCode?: boolean;
+  emailMasked?: string;
+  purpose?: "signup" | "login" | "verify_email";
 };

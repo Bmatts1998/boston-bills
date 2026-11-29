@@ -3,7 +3,7 @@ import { NotFoundError } from "@/lib/errors";
 import { deleteItemAction } from "@/app/(app)/net-worth/actions";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { ItemForm } from "@/components/item-form";
-import { requireOwner } from "@/lib/current-user";
+import { requireBudgetUser } from "@/lib/current-user";
 import { formatAmountInput, formatApyInput } from "@/lib/money";
 import { getAsset, getCash, getDebt } from "@/lib/networth";
 
@@ -24,7 +24,7 @@ export default async function EditItemPage({
 }: {
   params: Promise<{ kind: string; id: string }>;
 }) {
-  const user = await requireOwner();
+  const user = await requireBudgetUser();
   const { kind, id } = await params;
   if (kind !== "assets" && kind !== "cash" && kind !== "debts") notFound();
 
@@ -59,7 +59,7 @@ export default async function EditItemPage({
   );
 }
 
-async function assetInitial(user: Awaited<ReturnType<typeof requireOwner>>, id: string) {
+async function assetInitial(user: Awaited<ReturnType<typeof requireBudgetUser>>, id: string) {
   const asset = await getAsset(user, id);
   return {
     id: asset.id,
@@ -70,7 +70,7 @@ async function assetInitial(user: Awaited<ReturnType<typeof requireOwner>>, id: 
   };
 }
 
-async function cashInitial(user: Awaited<ReturnType<typeof requireOwner>>, id: string) {
+async function cashInitial(user: Awaited<ReturnType<typeof requireBudgetUser>>, id: string) {
   const account = await getCash(user, id);
   return {
     id: account.id,
@@ -82,7 +82,7 @@ async function cashInitial(user: Awaited<ReturnType<typeof requireOwner>>, id: s
   };
 }
 
-async function debtInitial(user: Awaited<ReturnType<typeof requireOwner>>, id: string) {
+async function debtInitial(user: Awaited<ReturnType<typeof requireBudgetUser>>, id: string) {
   const debt = await getDebt(user, id);
   return {
     id: debt.id,

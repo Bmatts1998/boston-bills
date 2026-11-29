@@ -1,4 +1,4 @@
-import { ASSET_CATEGORIES, type AssetCategory } from "./constants";
+import { ASSET_CATEGORIES, INVITE_KINDS, type AssetCategory, type InviteKind } from "./constants";
 import { AppError } from "./errors";
 
 export function parseDisplayName(input: string): string {
@@ -142,4 +142,32 @@ export function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
   );
+}
+
+
+export function parseEmail(input: string): string {
+  const email = input.trim().toLowerCase();
+  if (email.length < 3 || email.length > 254) {
+    throw new AppError("Enter a valid email address.");
+  }
+  if (!/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/i.test(email)) {
+    throw new AppError("Enter a valid email address.");
+  }
+  return email;
+}
+
+export function parseInviteKind(input: string): InviteKind {
+  const value = input.trim() as InviteKind;
+  if (!INVITE_KINDS.includes(value)) {
+    throw new AppError("Choose a viewer or family member invite.");
+  }
+  return value;
+}
+
+export function parseEmailCode(input: string): string {
+  const code = input.trim();
+  if (!/^\d{6}$/.test(code)) {
+    throw new AppError("Enter the 6-digit code from your email.");
+  }
+  return code;
 }

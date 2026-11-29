@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { Landmark, Receipt, Settings } from "lucide-react";
 import { cn } from "cn";
 
-export function Nav({ role }: { role: "owner" | "member" }) {
+export function Nav({ showNetWorth }: { showNetWorth: boolean }) {
   const pathname = usePathname();
   const bills =
     pathname === "/" || pathname.startsWith("/bills") || pathname.startsWith("/history");
@@ -19,7 +19,7 @@ export function Nav({ role }: { role: "owner" | "member" }) {
     >
       <div className="mx-auto flex max-w-md pb-[env(safe-area-inset-bottom)]">
         <Tab href="/" active={bills} label="Bills" icon={<Receipt aria-hidden />} />
-        {role === "owner" ? (
+        {showNetWorth ? (
           <Tab
             href="/net-worth"
             active={net}

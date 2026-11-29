@@ -6,6 +6,7 @@ import { TEST_SEED, TEST_SEED_JSON } from "./fixtures/seed.ts";
 test("owner bills, invites, payments, and private net worth", async () => {
   process.env.DATABASE_URL = "postgres://bills:bills@127.0.0.1:5432/bills_test";
   process.env.SEED_JSON = TEST_SEED_JSON;
+  process.env.MAIL_TEST_INBOX = "1";
   delete process.env.OWNER_PASSWORD;
   delete process.env.RESET_OWNER_PASSWORD;
 
@@ -16,8 +17,11 @@ test("owner bills, invites, payments, and private net worth", async () => {
     createOwner,
     createSession,
     login,
+    markEmailVerified,
     userFromSessionToken,
   } = await import("../lib/auth.ts");
+  const { lastTestCode } = await import("../lib/mail.ts");
+  const { verifyEmailCode } = await import("../lib/codes.ts");
   const { listBills, saveBill, setBillPaid } = await import("../lib/bills.ts");
   const {
     acceptInvite,
@@ -37,7 +41,7 @@ test("owner bills, invites, payments, and private net worth", async () => {
   await getPool().query(`
     TRUNCATE TABLE
       payments, autopay_skips, bills, net_worth_snapshots, assets, cash_accounts, liabilities,
-      invites, sessions, login_attempts, users, app_flags
+      invites, sessions, login_attempts, email_codes, pending_auth, trusted_devices, users, app_flags
     RESTART IDENTITY CASCADE
   `);
 
@@ -49,7 +53,7 @@ test("owner bills, invites, payments, and private net worth", async () => {
   assert.equal(canSeeBills(owner), true);
 
   const today = todayInZone();
-  const seeded = await listBills(today.year, today.month);
+  const seeded = await listBills(owner, today.year, today.month);
   assert.equal(seeded.length, TEST_SEED.bills.length);
   const byName = (name: string) => {
     const bill = seeded.find((item) => item.name === name);
@@ -94,7 +98,7 @@ test("owner bills, invites, payments, and private net worth", async () => {
     paidFrom: null,
   });
   assert.equal(await createOwner("Someone", "another-password"), null);
-  const kept = (await listBills(today.year, today.month)).find((bill) => bill.id === rent.id);
+  const kept = (await listBills(owner, today.year, today.month)).find((bill) => bill.id === rent.id);
   assert.equal(kept?.amountCents, 500);
   assert.equal(kept?.name, "Rent");
 
@@ -112,20 +116,23 @@ test("owner bills, invites, payments, and private net worth", async () => {
   assert.equal(signedIn.ok, true);
 
   await setBillPaid(owner, gym.id, true, today.year, today.month);
-  const paid = (await listBills(today.year, today.month)).find((bill) => bill.id === gym.id);
+  const paid = (await listBills(owner, today.year, today.month)).find((bill) => bill.id === gym.id);
   assert.ok(paid?.paidAt);
   await setBillPaid(owner, gym.id, false, today.year, today.month);
-  const undone = (await listBills(today.year, today.month)).find((bill) => bill.id === gym.id);
+  const undone = (await listBills(owner, today.year, today.month)).find((bill) => bill.id === gym.id);
   assert.equal(undone?.paidAt, null);
 
   const invite = await createInvite(owner);
   assert.ok(await findOpenInvite(invite.token));
-  const member = await acceptInvite(invite.token, "Alex", "alex-preview-pw");
+  const member = await acceptInvite(invite.token, "Alex", "alex-preview-pw", "alex@example.com");
+  assert.equal(await userFromSessionToken(await createSession(member.id)), null);
+  const signup = await verifyEmailCode(member.id, "signup", lastTestCode("alex@example.com"));
+  await markEmailVerified(member.id, signup.email);
   const memberUser = await userFromSessionToken(await createSession(member.id));
   assert.ok(memberUser);
   assert.equal(memberUser.role, "member");
   assert.equal(canSeeBills(memberUser), false);
-  await assert.rejects(() => acceptInvite(invite.token, "Sam", "another-password"), NotFoundError);
+  await assert.rejects(() => acceptInvite(invite.token, "Sam", "another-password", "sam@example.com"), NotFoundError);
   await assert.rejects(() => findOpenInvite("not-a-real-token").then((row) => {
     if (!row) throw new NotFoundError();
   }), NotFoundError);
@@ -156,7 +163,7 @@ test("owner bills, invites, payments, and private net worth", async () => {
 
   const second = await createInvite(owner);
   await revokeInvite(owner, second.id);
-  await assert.rejects(() => acceptInvite(second.token, "Riley", "riley-password"), NotFoundError);
+  await assert.rejects(() => acceptInvite(second.token, "Riley", "riley-password", "riley@example.com"), NotFoundError);
 
   const expired = await createInvite(owner);
   await getPool().query(`UPDATE invites SET expires_at = now() - interval '1 day' WHERE id = $1`, [
@@ -216,7 +223,7 @@ test("owner bills, invites, payments, and private net worth", async () => {
   assert.equal(worth.snapshots.length, 1);
 
   await getPool().query(`UPDATE net_worth_snapshots SET taken_on = '2026-10-01'`);
-  await writeSnapshotFor({ year: 2026, month: 11, day: 29 });
+  await writeSnapshotFor(owner, { year: 2026, month: 11, day: 29 });
   const history = await loadNetWorth(owner);
   assert.deepEqual(
     history.snapshots.map((row) => row.takenOn),
@@ -224,12 +231,15 @@ test("owner bills, invites, payments, and private net worth", async () => {
   );
   assert.equal(history.snapshots[1].netWorthCents, history.totals.net);
   } finally {
-    const { getPool } = await import("../lib/db.ts");
-    await getPool().end();
+    const { closePool } = await import("../lib/db.ts");
+    await closePool();
   }
 });
 
 test("loadSeedFromEnv reads SEED_JSON and rejects invalid payloads", () => {
+  const previous = process.env.SEED_JSON;
+  delete process.env.SEED_JSON;
+  try {
   assert.deepEqual(loadSeedFromEnv(""), { bills: [], assets: [], cash: [], debts: [] });
   assert.deepEqual(loadSeedFromEnv(undefined), { bills: [], assets: [], cash: [], debts: [] });
   assert.deepEqual(loadSeedFromEnv(TEST_SEED_JSON), TEST_SEED);
@@ -239,4 +249,8 @@ test("loadSeedFromEnv reads SEED_JSON and rejects invalid payloads", () => {
     () => loadSeedFromEnv(JSON.stringify({ bills: [{ name: "Rent" }] })),
     /dueDay/,
   );
+  } finally {
+    if (previous == null) delete process.env.SEED_JSON;
+    else process.env.SEED_JSON = previous;
+  }
 });

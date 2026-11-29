@@ -33,7 +33,7 @@ export default async function HistoryPage({
   const today = todayInZone();
   const { month: monthValue } = await searchParams;
   const selected = parseMonthParam(monthValue, today);
-  const bills = (await listBills(selected.year, selected.month)).sort(
+  const bills = (await listBills(user, selected.year, selected.month)).sort(
     (a, b) => a.dueDay - b.dueDay || a.name.localeCompare(b.name),
   );
   const previous = addMonths(selected.year, selected.month, -1);

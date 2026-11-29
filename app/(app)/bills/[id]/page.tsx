@@ -3,14 +3,14 @@ import { deleteBillAction } from "@/app/(app)/actions";
 import { BillForm } from "@/components/bill-form";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { getBill } from "@/lib/bills";
-import { requireOwner } from "@/lib/current-user";
+import { requireBudgetUser } from "@/lib/current-user";
 
 export const metadata = { title: "Edit bill" };
 
 export default async function EditBillPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireOwner();
+  const user = await requireBudgetUser();
   const { id } = await params;
-  const bill = await getBill(id);
+  const bill = await getBill(user, id);
   if (!bill) notFound();
 
   return (

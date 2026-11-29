@@ -1,5 +1,5 @@
 import type pg from "pg";
-import type { User } from "./auth";
+import { canManageBudget, type User } from "./auth";
 import { getPool, withTransaction } from "./db";
 import { isoDate, todayInZone, type YMD } from "./dates";
 import { NotFoundError } from "./errors";
@@ -43,8 +43,8 @@ export type NetWorthData = {
   snapshots: Snapshot[];
 };
 
-function assertOwner(user: User): void {
-  if (user.role !== "owner") throw new NotFoundError();
+function assertBudgetUser(user: User): void {
+  if (!canManageBudget(user)) throw new NotFoundError();
 }
 
 function cents(value: string | number): number {
@@ -53,16 +53,17 @@ function cents(value: string | number): number {
   return n;
 }
 
-async function insertSnapshot(client: pg.PoolClient, day: YMD): Promise<void> {
+async function insertSnapshot(client: pg.PoolClient, userId: string, day: YMD): Promise<void> {
   const totals = await client.query<{
     assets: string;
     cash: string;
     liabilities: string;
   }>(
     `SELECT
-       COALESCE((SELECT SUM(value_cents) FROM assets), 0)::text AS assets,
-       COALESCE((SELECT SUM(balance_cents) FROM cash_accounts), 0)::text AS cash,
-       COALESCE((SELECT SUM(balance_cents) FROM liabilities), 0)::text AS liabilities`,
+       COALESCE((SELECT SUM(value_cents) FROM assets WHERE user_id = $1), 0)::text AS assets,
+       COALESCE((SELECT SUM(balance_cents) FROM cash_accounts WHERE user_id = $1), 0)::text AS cash,
+       COALESCE((SELECT SUM(balance_cents) FROM liabilities WHERE user_id = $1), 0)::text AS liabilities`,
+    [userId],
   );
   const assets = cents(totals.rows[0].assets);
   const cash = cents(totals.rows[0].cash);
@@ -70,29 +71,29 @@ async function insertSnapshot(client: pg.PoolClient, day: YMD): Promise<void> {
   const net = assets + cash - liabilities;
   await client.query(
     `INSERT INTO net_worth_snapshots
-       (taken_on, assets_cents, cash_cents, liabilities_cents, net_worth_cents)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (taken_on) DO UPDATE SET
+       (user_id, taken_on, assets_cents, cash_cents, liabilities_cents, net_worth_cents)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (user_id, taken_on) DO UPDATE SET
        assets_cents = EXCLUDED.assets_cents,
        cash_cents = EXCLUDED.cash_cents,
        liabilities_cents = EXCLUDED.liabilities_cents,
        net_worth_cents = EXCLUDED.net_worth_cents,
        recorded_at = now()`,
-    [isoDate(day), assets, cash, liabilities, net],
+    [userId, isoDate(day), assets, cash, liabilities, net],
   );
 }
 
 async function mutate(user: User, fn: (client: pg.PoolClient) => Promise<void>): Promise<void> {
-  assertOwner(user);
+  assertBudgetUser(user);
   const day = todayInZone();
   await withTransaction(async (client) => {
     await fn(client);
-    await insertSnapshot(client, day);
+    await insertSnapshot(client, user.id, day);
   });
 }
 
 export async function loadNetWorth(user: User): Promise<NetWorthData> {
-  assertOwner(user);
+  assertBudgetUser(user);
   const [assets, cash, debts, snapshots] = await Promise.all([
     getPool().query<{
       id: string;
@@ -103,7 +104,9 @@ export async function loadNetWorth(user: User): Promise<NetWorthData> {
     }>(
       `SELECT id, name, category, value_cents::text, notes
        FROM assets
+       WHERE user_id = $1
        ORDER BY category, name`,
+      [user.id],
     ),
     getPool().query<{
       id: string;
@@ -114,10 +117,12 @@ export async function loadNetWorth(user: User): Promise<NetWorthData> {
       notes: string | null;
     }>(
       `SELECT id, name, balance_cents::text, account_kind, apy_bps, notes
-       FROM cash_accounts ORDER BY name`,
+       FROM cash_accounts WHERE user_id = $1 ORDER BY name`,
+      [user.id],
     ),
     getPool().query<{ id: string; name: string; balance_cents: string; notes: string | null }>(
-      `SELECT id, name, balance_cents::text, notes FROM liabilities ORDER BY name`,
+      `SELECT id, name, balance_cents::text, notes FROM liabilities WHERE user_id = $1 ORDER BY name`,
+      [user.id],
     ),
     getPool().query<{
       taken_on: string;
@@ -129,7 +134,9 @@ export async function loadNetWorth(user: User): Promise<NetWorthData> {
       `SELECT taken_on::text, assets_cents::text, cash_cents::text,
               liabilities_cents::text, net_worth_cents::text
        FROM net_worth_snapshots
+       WHERE user_id = $1
        ORDER BY taken_on`,
+      [user.id],
     ),
   ]);
 
@@ -193,15 +200,15 @@ export async function saveAsset(
       const result = await client.query(
         `UPDATE assets
          SET name = $1, category = $2, value_cents = $3, notes = $4, updated_at = now()
-         WHERE id = $5`,
-        [input.name, input.category, input.valueCents, input.notes, input.id],
+         WHERE id = $5 AND user_id = $6`,
+        [input.name, input.category, input.valueCents, input.notes, input.id, user.id],
       );
       if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
       return;
     }
     await client.query(
-      `INSERT INTO assets (name, category, value_cents, notes) VALUES ($1, $2, $3, $4)`,
-      [input.name, input.category, input.valueCents, input.notes],
+      `INSERT INTO assets (user_id, name, category, value_cents, notes) VALUES ($1, $2, $3, $4, $5)`,
+      [user.id, input.name, input.category, input.valueCents, input.notes],
     );
   });
 }
@@ -223,16 +230,16 @@ export async function saveCash(
       const result = await client.query(
         `UPDATE cash_accounts
          SET name = $1, balance_cents = $2, account_kind = $3, apy_bps = $4, notes = $5, updated_at = now()
-         WHERE id = $6`,
-        [input.name, input.balanceCents, input.accountKind, input.apyBps, input.notes, input.id],
+         WHERE id = $6 AND user_id = $7`,
+        [input.name, input.balanceCents, input.accountKind, input.apyBps, input.notes, input.id, user.id],
       );
       if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
       return;
     }
     await client.query(
-      `INSERT INTO cash_accounts (name, balance_cents, account_kind, apy_bps, notes)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [input.name, input.balanceCents, input.accountKind, input.apyBps, input.notes],
+      `INSERT INTO cash_accounts (user_id, name, balance_cents, account_kind, apy_bps, notes)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [user.id, input.name, input.balanceCents, input.accountKind, input.apyBps, input.notes],
     );
   });
 }
@@ -247,15 +254,15 @@ export async function saveDebt(
       const result = await client.query(
         `UPDATE liabilities
          SET name = $1, balance_cents = $2, notes = $3, updated_at = now()
-         WHERE id = $4`,
-        [input.name, input.balanceCents, input.notes, input.id],
+         WHERE id = $4 AND user_id = $5`,
+        [input.name, input.balanceCents, input.notes, input.id, user.id],
       );
       if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
       return;
     }
     await client.query(
-      `INSERT INTO liabilities (name, balance_cents, notes) VALUES ($1, $2, $3)`,
-      [input.name, input.balanceCents, input.notes],
+      `INSERT INTO liabilities (user_id, name, balance_cents, notes) VALUES ($1, $2, $3, $4)`,
+      [user.id, input.name, input.balanceCents, input.notes],
     );
   });
 }
@@ -268,8 +275,8 @@ export async function updateAssetValue(
   await mutate(user, async (client) => {
     if (!isUuid(id)) throw new NotFoundError();
     const result = await client.query(
-      `UPDATE assets SET value_cents = $1, updated_at = now() WHERE id = $2`,
-      [valueCents, id],
+      `UPDATE assets SET value_cents = $1, updated_at = now() WHERE id = $2 AND user_id = $3`,
+      [valueCents, id, user.id],
     );
     if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
   });
@@ -283,8 +290,8 @@ export async function updateCashValue(
   await mutate(user, async (client) => {
     if (!isUuid(id)) throw new NotFoundError();
     const result = await client.query(
-      `UPDATE cash_accounts SET balance_cents = $1, updated_at = now() WHERE id = $2`,
-      [balanceCents, id],
+      `UPDATE cash_accounts SET balance_cents = $1, updated_at = now() WHERE id = $2 AND user_id = $3`,
+      [balanceCents, id, user.id],
     );
     if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
   });
@@ -298,8 +305,8 @@ export async function updateDebtValue(
   await mutate(user, async (client) => {
     if (!isUuid(id)) throw new NotFoundError();
     const result = await client.query(
-      `UPDATE liabilities SET balance_cents = $1, updated_at = now() WHERE id = $2`,
-      [balanceCents, id],
+      `UPDATE liabilities SET balance_cents = $1, updated_at = now() WHERE id = $2 AND user_id = $3`,
+      [balanceCents, id, user.id],
     );
     if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
   });
@@ -314,13 +321,16 @@ export async function deleteOwnedItem(
     kind === "assets" ? "assets" : kind === "cash" ? "cash_accounts" : "liabilities";
   await mutate(user, async (client) => {
     if (!isUuid(id)) throw new NotFoundError();
-    const result = await client.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
+    const result = await client.query(`DELETE FROM ${table} WHERE id = $1 AND user_id = $2`, [
+      id,
+      user.id,
+    ]);
     if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
   });
 }
 
 export async function getAsset(user: User, id: string): Promise<Asset> {
-  assertOwner(user);
+  assertBudgetUser(user);
   if (!isUuid(id)) throw new NotFoundError();
   const result = await getPool().query<{
     id: string;
@@ -329,8 +339,8 @@ export async function getAsset(user: User, id: string): Promise<Asset> {
     value_cents: string;
     notes: string | null;
   }>(
-    `SELECT id, name, category, value_cents::text, notes FROM assets WHERE id = $1`,
-    [id],
+    `SELECT id, name, category, value_cents::text, notes FROM assets WHERE id = $1 AND user_id = $2`,
+    [id, user.id],
   );
   const row = result.rows[0];
   if (!row) throw new NotFoundError();
@@ -344,7 +354,7 @@ export async function getAsset(user: User, id: string): Promise<Asset> {
 }
 
 export async function getCash(user: User, id: string): Promise<CashAccount> {
-  assertOwner(user);
+  assertBudgetUser(user);
   if (!isUuid(id)) throw new NotFoundError();
   const result = await getPool().query<{
     id: string;
@@ -355,8 +365,8 @@ export async function getCash(user: User, id: string): Promise<CashAccount> {
     notes: string | null;
   }>(
     `SELECT id, name, balance_cents::text, account_kind, apy_bps, notes
-     FROM cash_accounts WHERE id = $1`,
-    [id],
+     FROM cash_accounts WHERE id = $1 AND user_id = $2`,
+    [id, user.id],
   );
   const row = result.rows[0];
   if (!row) throw new NotFoundError();
@@ -371,7 +381,7 @@ export async function getCash(user: User, id: string): Promise<CashAccount> {
 }
 
 export async function getDebt(user: User, id: string): Promise<NamedBalance> {
-  assertOwner(user);
+  assertBudgetUser(user);
   if (!isUuid(id)) throw new NotFoundError();
   const result = await getPool().query<{
     id: string;
@@ -379,8 +389,8 @@ export async function getDebt(user: User, id: string): Promise<NamedBalance> {
     balance_cents: string;
     notes: string | null;
   }>(
-    `SELECT id, name, balance_cents::text, notes FROM liabilities WHERE id = $1`,
-    [id],
+    `SELECT id, name, balance_cents::text, notes FROM liabilities WHERE id = $1 AND user_id = $2`,
+    [id, user.id],
   );
   const row = result.rows[0];
   if (!row) throw new NotFoundError();
@@ -392,8 +402,9 @@ export async function getDebt(user: User, id: string): Promise<NamedBalance> {
   };
 }
 
-export async function writeSnapshotFor(day: YMD): Promise<void> {
+export async function writeSnapshotFor(user: User, day: YMD): Promise<void> {
+  assertBudgetUser(user);
   await withTransaction(async (client) => {
-    await insertSnapshot(client, day);
+    await insertSnapshot(client, user.id, day);
   });
 }

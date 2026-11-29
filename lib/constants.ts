@@ -180,3 +180,13 @@ export function loadSeedFromEnv(raw = process.env.SEED_JSON): SeedData {
     debts: asArray(parsed.debts, "debts").map(parseDebt),
   };
 }
+
+export const EMAIL_CODE_MINUTES = 10;
+export const EMAIL_CODE_ATTEMPTS = 5;
+export const EMAIL_CODE_RESEND_SECONDS = 60;
+export const TRUSTED_DEVICE_DAYS = 30;
+export const PENDING_AUTH_MINUTES = 15;
+
+export const INVITE_KINDS = ["viewer", "family"] as const;
+export type InviteKind = (typeof INVITE_KINDS)[number];
+

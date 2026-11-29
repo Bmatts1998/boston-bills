@@ -10,7 +10,7 @@ export const metadata = { title: "Net worth" };
 
 export default async function NetWorthPage() {
   const user = await requireUser();
-  if (user.role !== "owner") notFound();
+  if (user.role !== "owner" && user.role !== "family") notFound();
   const data = await loadNetWorth(user);
   const empty = data.assets.length + data.cash.length + data.debts.length === 0;
 
@@ -18,7 +18,7 @@ export default async function NetWorthPage() {
     <div className="flex flex-col gap-4 pt-2">
       <header>
         <h1 className="text-3xl font-semibold tracking-tight">Net worth</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Assets + cash − debts. Only you can see this.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Assets + cash − debts. Only you can see your net worth.</p>
       </header>
 
       {empty ? (

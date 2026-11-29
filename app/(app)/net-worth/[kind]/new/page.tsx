@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { ItemForm } from "@/components/item-form";
-import { requireOwner } from "@/lib/current-user";
+import { requireBudgetUser } from "@/lib/current-user";
 
 const copy = {
   assets: "Add asset",
@@ -19,7 +19,7 @@ export default async function NewItemPage({
 }: {
   params: Promise<{ kind: string }>;
 }) {
-  await requireOwner();
+  await requireBudgetUser();
   const { kind } = await params;
   if (kind !== "assets" && kind !== "cash" && kind !== "debts") notFound();
   return (
