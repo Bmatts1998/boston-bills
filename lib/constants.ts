@@ -69,9 +69,11 @@ export type SeedBusinessUnit = {
   name: string;
   unitType: BusinessUnitType;
   purchaseCents: number;
+  expenseCents: number;
   expectedSaleCents: number | null;
   shareBps: number;
   status: BusinessUnitStatus;
+  notes: string | null;
 };
 
 export type SeedData = {
@@ -216,9 +218,13 @@ function parseBusinessUnit(value: unknown, index: number): SeedBusinessUnit {
     name: requiredString(value.name, `businessUnits[${index}].name`),
     unitType: unitType as BusinessUnitType,
     purchaseCents: requiredInt(value.purchaseCents, `businessUnits[${index}].purchaseCents`, 0),
+    expenseCents: value.expenseCents == null
+      ? 0
+      : requiredInt(value.expenseCents, `businessUnits[${index}].expenseCents`, 0),
     expectedSaleCents: optionalInt(value.expectedSaleCents, `businessUnits[${index}].expectedSaleCents`, 0),
     shareBps,
     status: status as BusinessUnitStatus,
+    notes: optionalString(value.notes, `businessUnits[${index}].notes`),
   };
 }
 

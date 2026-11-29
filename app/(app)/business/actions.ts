@@ -61,9 +61,11 @@ export async function saveUnitAction(
         name: parseItemName(String(formData.get("name") ?? "")),
         unitType: parseUnitType(String(formData.get("unitType") ?? "")),
         purchaseCents: parseRequiredCents(String(formData.get("purchase") ?? "")),
+        expenseCents: parseOptionalCents(String(formData.get("expenses") ?? "")) ?? 0,
         expectedSaleCents: parseOptionalCents(String(formData.get("expectedSale") ?? "")),
         shareBps: parseSharePercent(String(formData.get("share") ?? "50")),
         status,
+        notes: parseNotes(String(formData.get("notes") ?? "")),
       },
       createSale ? saleFromForm(formData, String(formData.get("id") ?? "") || null) : null,
     );

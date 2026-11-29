@@ -24,10 +24,12 @@ export default async function BusinessPage() {
       <section className="rounded-2xl bg-primary px-4 py-5 text-primary-foreground">
         <p className="text-sm opacity-80">Your share of in-stock units</p>
         <p className="text-4xl font-semibold tracking-tight tabular-nums">
-          {formatMoney(data.totals.shareOfPurchaseCents)}
+          {formatMoney(data.totals.shareOfCostCents)}
         </p>
         <dl className="mt-4 flex flex-col gap-1 text-base">
-          <Row label="Purchase cost" value={data.totals.purchaseCents} />
+          <Row label="Cost basis" value={data.totals.costBasisCents} />
+          <Row label="Purchase" value={data.totals.purchaseCents} muted />
+          <Row label="Expenses" value={data.totals.expenseCents} muted />
           <Row label="Units in stock" value={data.totals.inStockCount} money={false} />
         </dl>
       </section>
@@ -57,8 +59,11 @@ export default async function BusinessPage() {
               </div>
               <dl className="mt-3 flex flex-col gap-1 text-base">
                 <Row label="Purchase" value={unit.purchaseCents} muted />
-                <Row label="Your share" value={unit.shareOfPurchaseCents} />
+                {unit.expenseCents > 0 ? <Row label="Expenses" value={unit.expenseCents} muted /> : null}
+                <Row label="Cost basis" value={unit.costBasisCents} muted />
+                <Row label="Your share" value={unit.shareOfCostCents} />
               </dl>
+              {unit.notes ? <p className="mt-2 text-sm text-muted-foreground">{unit.notes}</p> : null}
             </article>
           ))
         )}

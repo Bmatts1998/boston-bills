@@ -277,14 +277,23 @@ CREATE TABLE IF NOT EXISTS business_units (
     'Fifth wheel', 'Travel trailer', 'Toy hauler', 'Motorhome', 'Boat', 'Truck', 'Other'
   )),
   purchase_cents bigint NOT NULL CHECK (purchase_cents >= 0),
+  expense_cents bigint NOT NULL DEFAULT 0 CHECK (expense_cents >= 0),
   expected_sale_cents bigint CHECK (expected_sale_cents IS NULL OR expected_sale_cents >= 0),
   share_bps integer NOT NULL DEFAULT 5000 CHECK (share_bps BETWEEN 0 AND 10000),
   status text NOT NULL DEFAULT 'in_stock' CHECK (status IN ('in_stock', 'sold')),
   source text,
   external_id text,
+  notes text CHECK (notes IS NULL OR char_length(notes) <= 500),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE business_units ADD COLUMN IF NOT EXISTS expense_cents bigint NOT NULL DEFAULT 0;
+ALTER TABLE business_units ADD COLUMN IF NOT EXISTS notes text;
+ALTER TABLE business_units DROP CONSTRAINT IF EXISTS business_units_notes_check;
+ALTER TABLE business_units ADD CONSTRAINT business_units_notes_check
+  CHECK (notes IS NULL OR char_length(notes) <= 500);
+ALTER TABLE business_units DROP CONSTRAINT IF EXISTS business_units_expense_nonneg;
+ALTER TABLE business_units ADD CONSTRAINT business_units_expense_nonneg CHECK (expense_cents >= 0);
 CREATE INDEX IF NOT EXISTS business_units_user_id ON business_units (user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS business_units_user_external
   ON business_units (user_id, source, external_id) WHERE external_id IS NOT NULL;

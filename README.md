@@ -73,6 +73,7 @@ Use a password in the URL if your Postgres requires one.
       "name": "Demo trailer",
       "unitType": "Travel trailer",
       "purchaseCents": 1000000,
+      "expenseCents": 0,
       "expectedSaleCents": 1600000,
       "shareBps": 5000,
       "status": "in_stock"

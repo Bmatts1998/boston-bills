@@ -52,9 +52,11 @@ export const TEST_SEED: SeedData = {
       name: "Demo trailer",
       unitType: "Travel trailer",
       purchaseCents: 10_000_00,
+      expenseCents: 0,
       expectedSaleCents: 16_000_00,
       shareBps: 5000,
       status: "in_stock",
+      notes: null,
     },
   ],
 };

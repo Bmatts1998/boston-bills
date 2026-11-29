@@ -31,12 +31,15 @@ export type BusinessUnit = {
   name: string;
   unitType: BusinessUnitType;
   purchaseCents: number;
+  expenseCents: number;
+  costBasisCents: number;
   expectedSaleCents: number | null;
   shareBps: number;
   status: BusinessUnitStatus;
   source: string | null;
   externalId: string | null;
-  shareOfPurchaseCents: number;
+  notes: string | null;
+  shareOfCostCents: number;
   shareOfExpectedSaleCents: number | null;
   shareOfExpectedProfitCents: number | null;
 };
@@ -77,9 +80,11 @@ export type UnitInput = {
   name: string;
   unitType: BusinessUnitType;
   purchaseCents: number;
+  expenseCents: number;
   expectedSaleCents: number | null;
   shareBps: number;
   status: BusinessUnitStatus;
+  notes?: string | null;
 };
 
 export type YearSaleTotals = {
@@ -95,7 +100,9 @@ export type YearSaleTotals = {
 export type BusinessTotals = {
   inStockCount: number;
   purchaseCents: number;
-  shareOfPurchaseCents: number;
+  expenseCents: number;
+  costBasisCents: number;
+  shareOfCostCents: number;
   expectedSaleCents: number;
   shareOfExpectedSaleCents: number;
   expectedProfitCents: number;
@@ -116,29 +123,36 @@ function presentUnit(row: {
   name: string;
   unit_type: BusinessUnitType;
   purchase_cents: string;
+  expense_cents: string;
   expected_sale_cents: string | null;
   share_bps: number;
   status: BusinessUnitStatus;
   source: string | null;
   external_id: string | null;
+  notes: string | null;
 }): BusinessUnit {
   const purchaseCents = cents(row.purchase_cents);
+  const expenseCents = cents(row.expense_cents);
+  const costBasisCents = purchaseCents + expenseCents;
   const expectedSaleCents = row.expected_sale_cents == null ? null : cents(row.expected_sale_cents);
   const shareOfExpectedSaleCents =
     expectedSaleCents == null ? null : ownerShareCents(expectedSaleCents, row.share_bps);
   const shareOfExpectedProfitCents =
-    expectedSaleCents == null ? null : ownerShareCents(expectedSaleCents - purchaseCents, row.share_bps);
+    expectedSaleCents == null ? null : ownerShareCents(expectedSaleCents - costBasisCents, row.share_bps);
   return {
     id: row.id,
     name: row.name,
     unitType: row.unit_type,
     purchaseCents,
+    expenseCents,
+    costBasisCents,
     expectedSaleCents,
     shareBps: row.share_bps,
     status: row.status,
     source: row.source,
     externalId: row.external_id,
-    shareOfPurchaseCents: ownerShareCents(purchaseCents, row.share_bps),
+    notes: row.notes,
+    shareOfCostCents: ownerShareCents(costBasisCents, row.share_bps),
     shareOfExpectedSaleCents,
     shareOfExpectedProfitCents,
   };
@@ -148,14 +162,15 @@ export async function inStockBusinessShareCents(
   client: pg.PoolClient | pg.Pool,
   userId: string,
 ): Promise<number> {
-  const result = await client.query<{ purchase_cents: string; share_bps: number }>(
-    `SELECT purchase_cents::text, share_bps
+  const result = await client.query<{ purchase_cents: string; expense_cents: string; share_bps: number }>(
+    `SELECT purchase_cents::text, expense_cents::text, share_bps
      FROM business_units
      WHERE user_id = $1 AND status = 'in_stock'`,
     [userId],
   );
   return result.rows.reduce(
-    (sum, row) => sum + ownerShareCents(cents(row.purchase_cents), row.share_bps),
+    (sum, row) =>
+      sum + ownerShareCents(cents(row.purchase_cents) + cents(row.expense_cents), row.share_bps),
     0,
   );
 }
@@ -165,7 +180,9 @@ function totalsFrom(units: BusinessUnit[]): BusinessTotals {
   return {
     inStockCount: inStock.length,
     purchaseCents: inStock.reduce((sum, unit) => sum + unit.purchaseCents, 0),
-    shareOfPurchaseCents: inStock.reduce((sum, unit) => sum + unit.shareOfPurchaseCents, 0),
+    expenseCents: inStock.reduce((sum, unit) => sum + unit.expenseCents, 0),
+    costBasisCents: inStock.reduce((sum, unit) => sum + unit.costBasisCents, 0),
+    shareOfCostCents: inStock.reduce((sum, unit) => sum + unit.shareOfCostCents, 0),
     expectedSaleCents: inStock.reduce((sum, unit) => sum + (unit.expectedSaleCents ?? 0), 0),
     shareOfExpectedSaleCents: inStock.reduce(
       (sum, unit) => sum + (unit.shareOfExpectedSaleCents ?? 0),
@@ -173,7 +190,7 @@ function totalsFrom(units: BusinessUnit[]): BusinessTotals {
     ),
     expectedProfitCents: inStock.reduce((sum, unit) => {
       if (unit.expectedSaleCents == null) return sum;
-      return sum + (unit.expectedSaleCents - unit.purchaseCents);
+      return sum + (unit.expectedSaleCents - unit.costBasisCents);
     }, 0),
     shareOfExpectedProfitCents: inStock.reduce(
       (sum, unit) => sum + (unit.shareOfExpectedProfitCents ?? 0),
@@ -190,14 +207,16 @@ export async function loadBusiness(user: User): Promise<BusinessData> {
       name: string;
       unit_type: BusinessUnitType;
       purchase_cents: string;
+      expense_cents: string;
       expected_sale_cents: string | null;
       share_bps: number;
       status: BusinessUnitStatus;
       source: string | null;
       external_id: string | null;
+      notes: string | null;
     }>(
-      `SELECT id, name, unit_type, purchase_cents::text, expected_sale_cents::text,
-              share_bps, status, source, external_id
+      `SELECT id, name, unit_type, purchase_cents::text, expense_cents::text, expected_sale_cents::text,
+              share_bps, status, source, external_id, notes
        FROM business_units
        WHERE user_id = $1
        ORDER BY status ASC, name`,
@@ -317,8 +336,8 @@ export async function getUnit(user: User, id: string): Promise<BusinessUnit> {
   assertOwner(user);
   if (!isUuid(id)) throw new NotFoundError();
   const result = await getPool().query({
-    text: `SELECT id, name, unit_type, purchase_cents::text, expected_sale_cents::text,
-                  share_bps, status, source, external_id
+    text: `SELECT id, name, unit_type, purchase_cents::text, expense_cents::text, expected_sale_cents::text,
+                  share_bps, status, source, external_id, notes
            FROM business_units WHERE id = $1 AND user_id = $2`,
     values: [id, user.id],
   });
@@ -328,11 +347,13 @@ export async function getUnit(user: User, id: string): Promise<BusinessUnit> {
         name: string;
         unit_type: BusinessUnitType;
         purchase_cents: string;
+        expense_cents: string;
         expected_sale_cents: string | null;
         share_bps: number;
         status: BusinessUnitStatus;
         source: string | null;
         external_id: string | null;
+        notes: string | null;
       }
     | undefined;
   if (!row) throw new NotFoundError();
@@ -432,16 +453,18 @@ export async function saveUnit(
       if (!isUuid(unitId)) throw new NotFoundError();
       const result = await client.query(
         `UPDATE business_units
-         SET name = $1, unit_type = $2, purchase_cents = $3, expected_sale_cents = $4,
-             share_bps = $5, status = $6, updated_at = now()
-         WHERE id = $7 AND user_id = $8`,
+         SET name = $1, unit_type = $2, purchase_cents = $3, expense_cents = $4, expected_sale_cents = $5,
+             share_bps = $6, status = $7, notes = $8, updated_at = now()
+         WHERE id = $9 AND user_id = $10`,
         [
           input.name,
           input.unitType,
           input.purchaseCents,
+          input.expenseCents,
           input.expectedSaleCents,
           input.shareBps,
           input.status,
+          input.notes ?? null,
           unitId,
           user.id,
         ],
@@ -450,17 +473,19 @@ export async function saveUnit(
     } else {
       const result = await client.query<{ id: string }>(
         `INSERT INTO business_units
-           (user_id, name, unit_type, purchase_cents, expected_sale_cents, share_bps, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+           (user_id, name, unit_type, purchase_cents, expense_cents, expected_sale_cents, share_bps, status, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id`,
         [
           user.id,
           input.name,
           input.unitType,
           input.purchaseCents,
+          input.expenseCents,
           input.expectedSaleCents,
           input.shareBps,
           input.status,
+          input.notes ?? null,
         ],
       );
       unitId = result.rows[0].id;
@@ -569,7 +594,7 @@ export function salePrefillFromUnit(unit: BusinessUnit): Omit<SaleInput, "soldOn
     year: parts.year,
     make: parts.make,
     model: parts.model,
-    purchaseCents: unit.purchaseCents,
+    purchaseCents: unit.costBasisCents,
     saleCents: unit.expectedSaleCents ?? 0,
     taxCents: null,
     profitCents: null,

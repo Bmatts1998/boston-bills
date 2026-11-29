@@ -22,9 +22,11 @@ export function UnitForm({
     name: string;
     unitType: string;
     purchase: string;
+    expenses: string;
     expectedSale: string;
     share: string;
     status: string;
+    notes: string;
   };
   defaultSoldOn: string;
 }) {
@@ -84,6 +86,19 @@ export function UnitForm({
         />
       </div>
       <div className="flex flex-col gap-2">
+        <Label htmlFor="expenses" className="text-base">
+          Expenses
+        </Label>
+        <Input
+          id="expenses"
+          name="expenses"
+          inputMode="decimal"
+          defaultValue={initial?.expenses ?? ""}
+          placeholder="0"
+          className="text-base"
+        />
+      </div>
+      <div className="flex flex-col gap-2">
         <Label htmlFor="expectedSale" className="text-base">
           Expected sale price
         </Label>
@@ -123,6 +138,20 @@ export function UnitForm({
           <option value="in_stock">In stock</option>
           <option value="sold">Sold</option>
         </select>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="notes" className="text-base">
+          Notes
+        </Label>
+        <textarea
+          id="notes"
+          name="notes"
+          rows={3}
+          defaultValue={initial?.notes ?? ""}
+          placeholder="Optional"
+          className="rounded-lg border border-input bg-card px-3 py-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+        />
       </div>
 
       {offerSale ? (

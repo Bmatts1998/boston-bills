@@ -10,6 +10,7 @@ export type RemoteBusinessUnit = {
   name: string;
   unitType: string;
   purchaseCents: number;
+  expenseCents: number;
   expectedSaleCents: number | null;
   shareBps: number;
   status: "in_stock" | "sold";

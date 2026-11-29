@@ -36,9 +36,11 @@ export default async function EditUnitPage({
           name: unit.name,
           unitType: unit.unitType,
           purchase: formatAmountInput(unit.purchaseCents),
+          expenses: formatAmountInput(unit.expenseCents),
           expectedSale: formatAmountInput(unit.expectedSaleCents),
           share: formatShareInput(unit.shareBps),
           status: unit.status,
+          notes: unit.notes ?? "",
         }}
       />
       <div className="mt-8 border-t border-border pt-4">

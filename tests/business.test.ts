@@ -69,7 +69,9 @@ test("owner business units feed net worth, stay hidden from family and viewers, 
     const data = await business.loadBusiness(owner);
     assert.equal(data.inStock.length, 1);
     assert.equal(data.inStock[0].name, "Demo trailer");
-    assert.equal(data.totals.shareOfPurchaseCents, 500_000);
+    assert.equal(data.inStock[0].expenseCents, 0);
+    assert.equal(data.inStock[0].costBasisCents, 1_000_000);
+    assert.equal(data.totals.shareOfCostCents, 500_000);
     assert.equal(data.totals.shareOfExpectedProfitCents, 300_000);
     assert.equal(data.sales.length, 0);
 
@@ -107,6 +109,7 @@ test("owner business units feed net worth, stay hidden from family and viewers, 
           name: "Family trailer",
           unitType: "Travel trailer",
           purchaseCents: 1000,
+          expenseCents: 0,
           expectedSaleCents: 2000,
           shareBps: 5000,
           status: "in_stock",
@@ -140,6 +143,7 @@ test("owner business units feed net worth, stay hidden from family and viewers, 
         name: unit.name,
         unitType: unit.unitType,
         purchaseCents: unit.purchaseCents,
+        expenseCents: unit.expenseCents,
         expectedSaleCents: unit.expectedSaleCents,
         shareBps: unit.shareBps,
         status: "sold",
@@ -158,7 +162,7 @@ test("owner business units feed net worth, stay hidden from family and viewers, 
 
     const after = await business.loadBusiness(owner);
     assert.equal(after.inStock.length, 0);
-    assert.equal(after.totals.shareOfPurchaseCents, 0);
+    assert.equal(after.totals.shareOfCostCents, 0);
     assert.equal(after.sales.length, 1);
     assert.equal(after.sales[0].saleType, "retail");
     assert.equal(after.sales[0].profitCents, 600_000);
@@ -222,6 +226,37 @@ test("locked cash stays in net worth but out of spendable cash", async () => {
     assert.equal(worth.totals.spendableCash, 250_000);
     assert.equal(worth.totals.setAside, 200_000);
     assert.equal(worth.totals.net, 6_000_000 + 500_000 + 250_000 + 200_000 - 100_000);
+  } finally {
+    const { closePool } = await import("../lib/db.ts");
+    await closePool();
+  }
+});
+
+test("cost basis is purchase plus expenses and changes the owner share and expected profit", async () => {
+  const ctx = await setup();
+  try {
+    const { business, networth, owner } = ctx;
+    const existing = (await business.loadBusiness(owner)).inStock[0];
+    await business.saveUnit(owner, {
+      id: existing.id,
+      name: existing.name,
+      unitType: existing.unitType,
+      purchaseCents: 10_000_00,
+      expenseCents: 1_533_35,
+      expectedSaleCents: 16_000_00,
+      shareBps: 5000,
+      status: "in_stock",
+    });
+    const data = await business.loadBusiness(owner);
+    const unit = data.inStock[0];
+    assert.equal(unit.costBasisCents, 11_533_35);
+    assert.equal(unit.shareOfCostCents, 5_766_68); // 1153335 / 2 rounded
+    assert.equal(data.totals.costBasisCents, 11_533_35);
+    assert.equal(data.totals.shareOfCostCents, 5_766_68);
+    assert.equal(data.totals.expectedProfitCents, 16_000_00 - 11_533_35);
+    assert.equal(data.totals.shareOfExpectedProfitCents, ownerShareCents(16_000_00 - 11_533_35, 5000));
+    const worth = await networth.loadNetWorth(owner);
+    assert.equal(worth.businessShareCents, 5_766_68);
   } finally {
     const { closePool } = await import("../lib/db.ts");
     await closePool();

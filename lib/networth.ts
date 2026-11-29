@@ -65,14 +65,15 @@ function cents(value: string | number): number {
 }
 
 async function ownedBusinessShareCents(client: pg.PoolClient | pg.Pool, userId: string): Promise<number> {
-  const result = await client.query<{ purchase_cents: string; share_bps: number }>(
-    `SELECT purchase_cents::text, share_bps
+  const result = await client.query<{ purchase_cents: string; expense_cents: string; share_bps: number }>(
+    `SELECT purchase_cents::text, expense_cents::text, share_bps
      FROM business_units
      WHERE user_id = $1 AND status = 'in_stock'`,
     [userId],
   );
   return result.rows.reduce(
-    (sum, row) => sum + ownerShareCents(cents(row.purchase_cents), row.share_bps),
+    (sum, row) =>
+      sum + ownerShareCents(cents(row.purchase_cents) + cents(row.expense_cents), row.share_bps),
     0,
   );
 }

@@ -290,16 +290,18 @@ export async function createOwner(
       for (const unit of seed.businessUnits) {
         await client.query(
           `INSERT INTO business_units
-             (user_id, name, unit_type, purchase_cents, expected_sale_cents, share_bps, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+             (user_id, name, unit_type, purchase_cents, expense_cents, expected_sale_cents, share_bps, status, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [
             id,
             unit.name,
             unit.unitType,
             unit.purchaseCents,
+            unit.expenseCents,
             unit.expectedSaleCents,
             unit.shareBps,
             unit.status,
+            unit.notes,
           ],
         );
       }
