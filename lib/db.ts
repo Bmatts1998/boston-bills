@@ -102,7 +102,7 @@ ALTER TABLE cash_accounts ADD COLUMN IF NOT EXISTS apy_bps integer;
 ALTER TABLE cash_accounts ADD COLUMN IF NOT EXISTS notes text;
 ALTER TABLE cash_accounts DROP CONSTRAINT IF EXISTS cash_accounts_kind_check;
 ALTER TABLE cash_accounts ADD CONSTRAINT cash_accounts_kind_check
-  CHECK (account_kind IS NULL OR account_kind IN ('Checking', 'Savings', 'Cash'));
+  CHECK (account_kind IS NULL OR account_kind IN ('Checking', 'Savings', 'Cash', 'Money market'));
 ALTER TABLE cash_accounts DROP CONSTRAINT IF EXISTS cash_accounts_apy_check;
 ALTER TABLE cash_accounts ADD CONSTRAINT cash_accounts_apy_check
   CHECK (apy_bps IS NULL OR (apy_bps >= 0 AND apy_bps <= 10000));

@@ -374,3 +374,24 @@ test("default pay-from matches the bill paid from field", () => {
     assert.equal(cards.defaultPayFromValue(accounts, "Something else"), "");
   });
 });
+
+test("applySchema still works when a money market account exists", async () => {
+  const ctx = await setup();
+  try {
+    const { networth, owner } = ctx;
+    await networth.saveCash(owner, {
+      name: "Business money market",
+      balanceCents: 1000,
+      accountKind: "Money market",
+      apyBps: null,
+      notes: null,
+    });
+    const { applySchema } = await import("../lib/db.ts");
+    await applySchema();
+    const worth = await networth.loadNetWorth(owner);
+    assert.equal(worth.cash.some((row) => row.accountKind === "Money market"), true);
+  } finally {
+    const { closePool } = await import("../lib/db.ts");
+    await closePool();
+  }
+});
