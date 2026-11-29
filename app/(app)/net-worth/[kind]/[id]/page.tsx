@@ -67,6 +67,7 @@ async function assetInitial(user: Awaited<ReturnType<typeof requireBudgetUser>>,
     amount: formatAmountInput(asset.valueCents),
     category: asset.category,
     notes: asset.notes ?? "",
+    locked: asset.locked,
   };
 }
 
@@ -79,6 +80,7 @@ async function cashInitial(user: Awaited<ReturnType<typeof requireBudgetUser>>, 
     accountKind: account.accountKind ?? "",
     apy: formatApyInput(account.apyBps),
     notes: account.notes ?? "",
+    locked: account.locked,
   };
 }
 

@@ -20,6 +20,7 @@ import {
   parseCategory,
   parseItemName,
   parseNotes,
+  parseChecked,
   parseRequiredCents,
 } from "@/lib/validators";
 
@@ -45,6 +46,7 @@ export async function saveItemAction(
         category: parseCategory(String(formData.get("category") ?? "")),
         valueCents: amount,
         notes: parseNotes(String(formData.get("notes") ?? "")),
+        locked: parseChecked(formData.get("locked")),
       });
     } else if (kind === "cash") {
       await saveCash(user, {
@@ -54,6 +56,7 @@ export async function saveItemAction(
         accountKind: parseCashKind(String(formData.get("accountKind") ?? "")),
         apyBps: parseApy(String(formData.get("apy") ?? "")),
         notes: parseNotes(String(formData.get("notes") ?? "")),
+        locked: parseChecked(formData.get("locked")),
       });
     } else {
       await saveDebt(user, {
@@ -64,6 +67,7 @@ export async function saveItemAction(
       });
     }
     revalidatePath("/net-worth");
+    revalidatePath("/business");
     redirect("/net-worth");
   });
 }
@@ -81,6 +85,7 @@ export async function updateValueAction(
     else if (kind === "cash") await updateCashValue(user, id, amount);
     else await updateDebtValue(user, id, amount);
     revalidatePath("/net-worth");
+    revalidatePath("/business");
     return {};
   });
 }
@@ -91,6 +96,7 @@ export async function deleteItemAction(formData: FormData): Promise<void> {
     const kind = kindOf(String(formData.get("kind") ?? ""));
     await deleteOwnedItem(user, kind, String(formData.get("id") ?? ""));
     revalidatePath("/net-worth");
+    revalidatePath("/business");
     redirect("/net-worth");
   });
 }

@@ -41,6 +41,7 @@ test("owner bills, invites, payments, and private net worth", async () => {
   await getPool().query(`
     TRUNCATE TABLE
       payments, autopay_skips, bills, net_worth_snapshots, assets, cash_accounts, liabilities,
+      business_sales, business_units,
       invites, sessions, login_attempts, email_codes, pending_auth, trusted_devices, users, app_flags
     RESTART IDENTITY CASCADE
   `);
@@ -173,8 +174,12 @@ test("owner bills, invites, payments, and private net worth", async () => {
 
   const seededWorth = await loadNetWorth(owner);
   assert.equal(seededWorth.assets.length, TEST_SEED.assets.length);
-  assert.equal(seededWorth.totals.assets, 6_000_000);
+  assert.equal(seededWorth.businessShareCents, 500_000);
+  assert.equal(seededWorth.totals.assets, 6_000_000 + 500_000);
+  assert.equal(seededWorth.totals.spendableCash, 250_000);
+  assert.equal(seededWorth.totals.setAside, 0);
   assert.equal(seededWorth.cash.length, 1);
+  assert.equal(seededWorth.cash[0].locked, false);
   assert.equal(seededWorth.debts.length, 1);
   assert.equal(seededWorth.debts[0].name, "Car loan");
   assert.equal(seededWorth.debts[0].balanceCents, 100_000);
@@ -191,7 +196,7 @@ test("owner bills, invites, payments, and private net worth", async () => {
     "Example note",
   );
   assert.equal(seededWorth.totals.liabilities, 100_000);
-  assert.equal(seededWorth.totals.net, 6_000_000 + 250_000 - 100_000);
+  assert.equal(seededWorth.totals.net, 6_000_000 + 500_000 + 250_000 - 100_000);
   assert.equal(await createOwner("Someone", "another-password"), null);
   const stillSeeded = await loadNetWorth(owner);
   assert.equal(stillSeeded.assets.length, TEST_SEED.assets.length);
@@ -213,12 +218,13 @@ test("owner bills, invites, payments, and private net worth", async () => {
   });
   await saveDebt(owner, { name: "Truck loan", balanceCents: 1_800_000, notes: null });
   const worth = await loadNetWorth(owner);
-  assert.equal(worth.totals.assets, 6_000_000 + 40_000_000);
+  assert.equal(worth.totals.assets, 6_000_000 + 500_000 + 40_000_000);
   assert.equal(worth.totals.cash, 250_000 + 820_000);
+  assert.equal(worth.totals.spendableCash, 250_000 + 820_000);
   assert.equal(worth.totals.liabilities, 100_000 + 1_800_000);
   assert.equal(
     worth.totals.net,
-    6_000_000 + 40_000_000 + 250_000 + 820_000 - 100_000 - 1_800_000,
+    6_000_000 + 500_000 + 40_000_000 + 250_000 + 820_000 - 100_000 - 1_800_000,
   );
   assert.equal(worth.snapshots.length, 1);
 
@@ -240,8 +246,8 @@ test("loadSeedFromEnv reads SEED_JSON and rejects invalid payloads", () => {
   const previous = process.env.SEED_JSON;
   delete process.env.SEED_JSON;
   try {
-  assert.deepEqual(loadSeedFromEnv(""), { bills: [], assets: [], cash: [], debts: [] });
-  assert.deepEqual(loadSeedFromEnv(undefined), { bills: [], assets: [], cash: [], debts: [] });
+  assert.deepEqual(loadSeedFromEnv(""), { bills: [], assets: [], cash: [], debts: [], businessUnits: [] });
+  assert.deepEqual(loadSeedFromEnv(undefined), { bills: [], assets: [], cash: [], debts: [], businessUnits: [] });
   assert.deepEqual(loadSeedFromEnv(TEST_SEED_JSON), TEST_SEED);
   assert.throws(() => loadSeedFromEnv("{"), /not valid JSON/);
   assert.throws(() => loadSeedFromEnv("[]"), /must be an object/);

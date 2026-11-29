@@ -254,6 +254,63 @@ CREATE TABLE IF NOT EXISTS trusted_devices (
 CREATE INDEX IF NOT EXISTS trusted_devices_user_id ON trusted_devices (user_id);
 
 ALTER TABLE bills ADD COLUMN IF NOT EXISTS starts_on date;
+
+ALTER TABLE cash_accounts DROP CONSTRAINT IF EXISTS cash_accounts_kind_check;
+ALTER TABLE cash_accounts ADD CONSTRAINT cash_accounts_kind_check
+  CHECK (account_kind IS NULL OR account_kind IN ('Checking', 'Savings', 'Cash', 'Money market'));
+ALTER TABLE cash_accounts ADD COLUMN IF NOT EXISTS locked boolean NOT NULL DEFAULT false;
+ALTER TABLE cash_accounts ADD COLUMN IF NOT EXISTS show_in_business boolean NOT NULL DEFAULT false;
+ALTER TABLE cash_accounts ADD COLUMN IF NOT EXISTS account_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS cash_accounts_user_key
+  ON cash_accounts (user_id, account_key) WHERE account_key IS NOT NULL;
+
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS locked boolean NOT NULL DEFAULT false;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS asset_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS assets_user_key
+  ON assets (user_id, asset_key) WHERE asset_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS business_units (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  unit_type text NOT NULL CHECK (unit_type IN (
+    'Fifth wheel', 'Travel trailer', 'Toy hauler', 'Motorhome', 'Boat', 'Truck', 'Other'
+  )),
+  purchase_cents bigint NOT NULL CHECK (purchase_cents >= 0),
+  expected_sale_cents bigint CHECK (expected_sale_cents IS NULL OR expected_sale_cents >= 0),
+  share_bps integer NOT NULL DEFAULT 5000 CHECK (share_bps BETWEEN 0 AND 10000),
+  status text NOT NULL DEFAULT 'in_stock' CHECK (status IN ('in_stock', 'sold')),
+  source text,
+  external_id text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS business_units_user_id ON business_units (user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS business_units_user_external
+  ON business_units (user_id, source, external_id) WHERE external_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS business_sales (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  unit_id uuid REFERENCES business_units (id) ON DELETE SET NULL,
+  sold_on date NOT NULL,
+  year smallint CHECK (year IS NULL OR year BETWEEN 1900 AND 3000),
+  make text NOT NULL CHECK (char_length(make) BETWEEN 1 AND 60),
+  model text NOT NULL CHECK (char_length(model) BETWEEN 1 AND 80),
+  purchase_cents bigint NOT NULL CHECK (purchase_cents >= 0),
+  sale_cents bigint NOT NULL CHECK (sale_cents >= 0),
+  sale_type text NOT NULL CHECK (sale_type IN ('retail', 'wholesale')),
+  tax_cents bigint CHECK (tax_cents IS NULL OR tax_cents >= 0),
+  profit_cents bigint NOT NULL,
+  profit_overridden boolean NOT NULL DEFAULT false,
+  notes text CHECK (notes IS NULL OR char_length(notes) <= 500),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT business_sales_wholesale_tax CHECK (
+    sale_type = 'retail' OR tax_cents IS NULL OR tax_cents = 0
+  )
+);
+CREATE INDEX IF NOT EXISTS business_sales_user_sold_on ON business_sales (user_id, sold_on DESC);
 `;
 
 

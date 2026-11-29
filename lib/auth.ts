@@ -5,7 +5,7 @@ import {
   LOGIN_WINDOW_MINUTES,
   loadSeedFromEnv,
 } from "./constants";
-import { isoDate, todayInZone } from "./dates";
+import { todayInZone } from "./dates";
 import {
   createPendingAuth,
   createTrustedDevice,
@@ -219,8 +219,9 @@ export async function createOwner(
     if ((assetsSeeded.rowCount ?? 0) === 0) {
       for (const asset of seed.assets) {
         await client.query(
-          `INSERT INTO assets (user_id, name, category, value_cents, notes) VALUES ($1, $2, $3, $4, $5)`,
-          [id, asset.name, asset.category, asset.valueCents, asset.notes],
+          `INSERT INTO assets (user_id, name, category, value_cents, notes, locked, asset_key)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [id, asset.name, asset.category, asset.valueCents, asset.notes, asset.locked, asset.assetKey],
         );
       }
       await client.query(
@@ -238,9 +239,20 @@ export async function createOwner(
     if ((cashSeeded.rowCount ?? 0) === 0) {
       for (const account of seed.cash) {
         await client.query(
-          `INSERT INTO cash_accounts (user_id, name, balance_cents, account_kind, apy_bps, notes)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [id, account.name, account.balanceCents, account.accountKind, account.apyBps, account.notes],
+          `INSERT INTO cash_accounts
+             (user_id, name, balance_cents, account_kind, apy_bps, notes, locked, show_in_business, account_key)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [
+            id,
+            account.name,
+            account.balanceCents,
+            account.accountKind,
+            account.apyBps,
+            account.notes,
+            account.locked,
+            account.showInBusiness,
+            account.accountKey,
+          ],
         );
       }
       await client.query(
@@ -268,35 +280,48 @@ export async function createOwner(
       );
       seededNetWorth = true;
     }
-    if (seededNetWorth) {
-      const totals = await client.query<{ assets: string; cash: string; liabilities: string }>(
-        `SELECT
-           COALESCE((SELECT SUM(value_cents) FROM assets WHERE user_id = $1), 0)::text AS assets,
-           COALESCE((SELECT SUM(balance_cents) FROM cash_accounts WHERE user_id = $1), 0)::text AS cash,
-           COALESCE((SELECT SUM(balance_cents) FROM liabilities WHERE user_id = $1), 0)::text AS liabilities`,
-        [id],
-      );
-      const assetsCents = Number(totals.rows[0].assets);
-      const cashCents = Number(totals.rows[0].cash);
-      const liabilitiesCents = Number(totals.rows[0].liabilities);
+    const unitsSeeded = await client.query(
+      `SELECT 1 FROM app_flags WHERE key = 'business_units_seeded'
+       UNION ALL
+       SELECT 1 FROM business_units
+       LIMIT 1`,
+    );
+    if ((unitsSeeded.rowCount ?? 0) === 0) {
+      for (const unit of seed.businessUnits) {
+        await client.query(
+          `INSERT INTO business_units
+             (user_id, name, unit_type, purchase_cents, expected_sale_cents, share_bps, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            id,
+            unit.name,
+            unit.unitType,
+            unit.purchaseCents,
+            unit.expectedSaleCents,
+            unit.shareBps,
+            unit.status,
+          ],
+        );
+      }
       await client.query(
-        `INSERT INTO net_worth_snapshots
-           (user_id, taken_on, assets_cents, cash_cents, liabilities_cents, net_worth_cents)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (user_id, taken_on) DO UPDATE SET
-           assets_cents = EXCLUDED.assets_cents,
-           cash_cents = EXCLUDED.cash_cents,
-           liabilities_cents = EXCLUDED.liabilities_cents,
-           net_worth_cents = EXCLUDED.net_worth_cents,
-           recorded_at = now()`,
-        [
+        `INSERT INTO app_flags (key, value) VALUES ('business_units_seeded', '1')
+         ON CONFLICT (key) DO NOTHING`,
+      );
+      seededNetWorth = true;
+    }
+    if (seededNetWorth) {
+      const { writeSnapshotFor } = await import("./networth");
+      await writeSnapshotFor(
+        {
           id,
-          isoDate(todayInZone()),
-          assetsCents,
-          cashCents,
-          liabilitiesCents,
-          assetsCents + cashCents - liabilitiesCents,
-        ],
+          displayName: name,
+          role: "owner",
+          canViewBills: true,
+          email: null,
+          emailVerified: true,
+        },
+        todayInZone(),
+        client,
       );
     }
     return { id };

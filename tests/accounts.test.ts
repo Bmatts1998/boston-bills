@@ -27,6 +27,7 @@ async function setup() {
   await getPool().query(`
     TRUNCATE TABLE
       payments, autopay_skips, bills, net_worth_snapshots, assets, cash_accounts, liabilities,
+      business_sales, business_units,
       invites, sessions, login_attempts, email_codes, pending_auth, trusted_devices, users, app_flags
     RESTART IDENTITY CASCADE
   `);

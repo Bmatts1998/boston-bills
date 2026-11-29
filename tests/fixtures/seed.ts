@@ -31,8 +31,8 @@ export const TEST_SEED: SeedData = {
     { name: "Storage", dueDay: 1, amountCents: 1000, payUrl: null, autopay: true, paidFrom: null },
   ],
   assets: [
-    { name: "Car", category: "Vehicles", valueCents: 1_000_000, notes: null },
-    { name: "House equity", category: "Real estate", valueCents: 5_000_000, notes: "Example note" },
+    { name: "Car", category: "Vehicles", valueCents: 1_000_000, notes: null, locked: false, assetKey: null },
+    { name: "House equity", category: "Real estate", valueCents: 5_000_000, notes: "Example note", locked: false, assetKey: null },
   ],
   cash: [
     {
@@ -41,9 +41,22 @@ export const TEST_SEED: SeedData = {
       accountKind: "Savings",
       apyBps: 400,
       notes: "rainy day",
+      locked: false,
+      showInBusiness: false,
+      accountKey: null,
     },
   ],
   debts: [{ name: "Car loan", balanceCents: 100_000, notes: "Paid $200/month" }],
+  businessUnits: [
+    {
+      name: "Demo trailer",
+      unitType: "Travel trailer",
+      purchaseCents: 10_000_00,
+      expectedSaleCents: 16_000_00,
+      shareBps: 5000,
+      status: "in_stock",
+    },
+  ],
 };
 
 export const TEST_SEED_JSON = JSON.stringify(TEST_SEED);

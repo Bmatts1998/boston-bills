@@ -67,11 +67,21 @@ Use a password in the URL if your Postgres requires one.
       "notes": null
     }
   ],
-  "debts": [{ "name": "Loan", "balanceCents": 100000, "notes": null }]
+  "debts": [{ "name": "Loan", "balanceCents": 100000, "notes": null }],
+  "businessUnits": [
+    {
+      "name": "Demo trailer",
+      "unitType": "Travel trailer",
+      "purchaseCents": 1000000,
+      "expectedSaleCents": 1600000,
+      "shareBps": 5000,
+      "status": "in_stock"
+    }
+  ]
 }
 ```
 
-Amounts are integer cents. `dueDay` is 1–31. Asset `category` must be one of: Real estate, Vehicles, Boats, RV-trailer inventory, Equipment, Investments, Other. Cash `accountKind` is Checking, Savings, or Cash. `apyBps` is basis points (400 = 4%). Arrays may be omitted or empty.
+Amounts are integer cents. `dueDay` is 1–31. Asset `category` must be one of: Real estate, Vehicles, Boats, RV-trailer inventory, Equipment, Investments, Other. Optional `locked` marks an asset or cash account as long-term / untouchable and keeps cash out of spendable totals; it still counts in net worth. Cash `accountKind` is Checking, Savings, Cash, or Money market. `apyBps` is basis points (400 = 4%). Business `unitType` is Fifth wheel, Travel trailer, Toy hauler, Motorhome, Boat, Truck, or Other. `shareBps` is 5000 for a 50% share. Arrays may be omitted or empty. Sales are entered in the app and are not seeded.
 
 ## Deploy on Render with Neon
 

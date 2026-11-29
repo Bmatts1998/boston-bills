@@ -1,4 +1,15 @@
-import { ASSET_CATEGORIES, INVITE_KINDS, type AssetCategory, type InviteKind } from "./constants";
+import {
+  ASSET_CATEGORIES,
+  BUSINESS_SALE_TYPES,
+  BUSINESS_UNIT_STATUSES,
+  BUSINESS_UNIT_TYPES,
+  INVITE_KINDS,
+  type AssetCategory,
+  type BusinessSaleType,
+  type BusinessUnitStatus,
+  type BusinessUnitType,
+  type InviteKind,
+} from "./constants";
 import { AppError } from "./errors";
 
 export function parseDisplayName(input: string): string {
@@ -50,11 +61,13 @@ export function parseApy(input: string): number | null {
   return bps;
 }
 
-export function parseCashKind(input: string): "Checking" | "Savings" | "Cash" | null {
+export function parseCashKind(input: string): "Checking" | "Savings" | "Cash" | "Money market" | null {
   const value = input.trim();
   if (!value) return null;
-  if (value === "Checking" || value === "Savings" || value === "Cash") return value;
-  throw new AppError("Choose Checking, Savings, or Cash.");
+  if (value === "Checking" || value === "Savings" || value === "Cash" || value === "Money market") {
+    return value;
+  }
+  throw new AppError("Choose Checking, Savings, Cash, or Money market.");
 }
 
 export function parsePaidFrom(input: string): string | null {
@@ -170,4 +183,98 @@ export function parseEmailCode(input: string): string {
     throw new AppError("Enter the 6-digit code from your email.");
   }
   return code;
+}
+
+export function parseUnitType(input: string): BusinessUnitType {
+  const match = BUSINESS_UNIT_TYPES.find((type) => type === input);
+  if (!match) throw new AppError("Choose a type.");
+  return match;
+}
+
+export function parseUnitStatus(input: string): BusinessUnitStatus {
+  const match = BUSINESS_UNIT_STATUSES.find((status) => status === input);
+  if (!match) throw new AppError("Choose a status.");
+  return match;
+}
+
+export function parseSharePercent(input: string): number {
+  const trimmed = input.trim().replace(/%/g, "");
+  if (!trimmed) return 5000;
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(trimmed)) {
+    throw new AppError("Enter a share like 50 or 50.5.");
+  }
+  const [whole, fraction = ""] = trimmed.split(".");
+  const bps = Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2));
+  if (!Number.isSafeInteger(bps) || bps > 10_000) {
+    throw new AppError("The share can’t be more than 100%.");
+  }
+  return bps;
+}
+
+export function formatShareInput(bps: number): string {
+  const whole = Math.floor(bps / 100);
+  const fraction = bps % 100;
+  if (fraction === 0) return String(whole);
+  return `${whole}.${String(fraction).padStart(2, "0")}`.replace(/0$/, "");
+}
+
+export function parseSaleType(input: string): BusinessSaleType {
+  const match = BUSINESS_SALE_TYPES.find((type) => type === input);
+  if (!match) throw new AppError("Choose retail or wholesale.");
+  return match;
+}
+
+export function parseSoldOn(input: string): string {
+  const value = input.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new AppError("Enter the date sold.");
+  }
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new AppError("Enter a real date.");
+  }
+  if (year < 2000 || year > 3000) throw new AppError("Enter a date in range.");
+  return value;
+}
+
+export function parseOptionalYear(input: string): number | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}$/.test(trimmed)) throw new AppError("Enter a four-digit year, or leave it blank.");
+  const year = Number(trimmed);
+  if (year < 1900 || year > 3000) throw new AppError("Enter a year from 1900 to 3000.");
+  return year;
+}
+
+export function parseMake(input: string): string {
+  const name = input.trim().replace(/\s+/g, " ");
+  if (name.length < 1 || name.length > 60) {
+    throw new AppError("Enter the make, up to 60 characters.");
+  }
+  if (/[\u0000-\u001F]/.test(name)) throw new AppError("That make won’t work.");
+  return name;
+}
+
+export function parseModel(input: string): string {
+  const name = input.trim().replace(/\s+/g, " ");
+  if (name.length < 1 || name.length > 80) {
+    throw new AppError("Enter the model, up to 80 characters.");
+  }
+  if (/[\u0000-\u001F]/.test(name)) throw new AppError("That model won’t work.");
+  return name;
+}
+
+export function parseOptionalCents(input: string): number | null {
+  return parseAmountToCents(input);
+}
+
+export function parseChecked(input: FormDataEntryValue | null): boolean {
+  if (input == null || input === "") return false;
+  const value = String(input).toLowerCase();
+  return value === "on" || value === "true" || value === "1" || value === "yes";
 }

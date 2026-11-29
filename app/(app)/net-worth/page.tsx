@@ -12,7 +12,8 @@ export default async function NetWorthPage() {
   const user = await requireUser();
   if (user.role !== "owner" && user.role !== "family") notFound();
   const data = await loadNetWorth(user);
-  const empty = data.assets.length + data.cash.length + data.debts.length === 0;
+  const empty =
+    data.assets.length + data.cash.length + data.debts.length === 0 && data.businessShareCents === 0;
 
   return (
     <div className="flex flex-col gap-4 pt-2">
@@ -32,7 +33,10 @@ export default async function NetWorthPage() {
           </p>
           <dl className="mt-4 flex flex-col gap-1 text-base">
             <Row label="Assets" value={data.totals.assets} />
-            <Row label="Cash" value={data.totals.cash} />
+            <Row label="Spendable cash" value={data.totals.spendableCash} />
+            {data.totals.setAside > 0 ? (
+              <Row label="Set aside" value={data.totals.setAside} />
+            ) : null}
             <Row label="Debts" value={data.totals.liabilities} />
           </dl>
         </section>
@@ -47,6 +51,9 @@ export default async function NetWorthPage() {
         empty="No assets yet."
         count={data.assets.length}
       >
+        {data.businessShareCents > 0 || user.role === "owner" ? (
+          <BusinessShareRow amount={data.businessShareCents} />
+        ) : null}
         {data.assets.map((asset) => (
           <AssetRow key={asset.id} asset={asset} />
         ))}
@@ -116,13 +123,33 @@ function Section({
   );
 }
 
+function BusinessShareRow({ amount }: { amount: number }) {
+  return (
+    <article className="rounded-2xl border border-border bg-card p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold">Business inventory</h3>
+          <p className="text-sm text-muted-foreground">Your share of in-stock units</p>
+        </div>
+        <Link href="/business" className="text-base font-medium text-primary">
+          View
+        </Link>
+      </div>
+      <p className="mt-3 text-2xl font-semibold tabular-nums">{formatMoney(amount)}</p>
+    </article>
+  );
+}
+
 function AssetRow({ asset }: { asset: Asset }) {
   return (
     <article className="rounded-2xl border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold">{asset.name}</h3>
-          <p className="text-sm text-muted-foreground">{asset.category}</p>
+          <p className="text-sm text-muted-foreground">
+            {asset.category}
+            {asset.locked ? " · Locked / long-term" : ""}
+          </p>
         </div>
         <Link href={`/net-worth/assets/${asset.id}`} className="text-base font-medium text-primary">
           Edit
@@ -143,6 +170,7 @@ function CashRow({ account }: { account: CashAccount }) {
   const detail = [
     account.accountKind,
     account.apyBps == null ? null : `${formatApy(account.apyBps)} APY`,
+    account.locked ? "Untouchable" : null,
   ]
     .filter(Boolean)
     .join(" · ");

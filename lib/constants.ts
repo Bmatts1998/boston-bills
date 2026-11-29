@@ -24,10 +24,29 @@ export type SeedAsset = {
   category: AssetCategory;
   valueCents: number;
   notes: string | null;
+  locked: boolean;
+  assetKey: string | null;
 };
 
-export const CASH_KINDS = ["Checking", "Savings", "Cash"] as const;
+export const CASH_KINDS = ["Checking", "Savings", "Cash", "Money market"] as const;
 export type CashKind = (typeof CASH_KINDS)[number];
+
+export const BUSINESS_UNIT_TYPES = [
+  "Fifth wheel",
+  "Travel trailer",
+  "Toy hauler",
+  "Motorhome",
+  "Boat",
+  "Truck",
+  "Other",
+] as const;
+export type BusinessUnitType = (typeof BUSINESS_UNIT_TYPES)[number];
+
+export const BUSINESS_UNIT_STATUSES = ["in_stock", "sold"] as const;
+export type BusinessUnitStatus = (typeof BUSINESS_UNIT_STATUSES)[number];
+
+export const BUSINESS_SALE_TYPES = ["retail", "wholesale"] as const;
+export type BusinessSaleType = (typeof BUSINESS_SALE_TYPES)[number];
 
 export type SeedCash = {
   name: string;
@@ -35,6 +54,9 @@ export type SeedCash = {
   accountKind: CashKind | null;
   apyBps: number | null;
   notes: string | null;
+  locked: boolean;
+  showInBusiness: boolean;
+  accountKey: string | null;
 };
 
 export type SeedDebt = {
@@ -43,11 +65,21 @@ export type SeedDebt = {
   notes: string | null;
 };
 
+export type SeedBusinessUnit = {
+  name: string;
+  unitType: BusinessUnitType;
+  purchaseCents: number;
+  expectedSaleCents: number | null;
+  shareBps: number;
+  status: BusinessUnitStatus;
+};
+
 export type SeedData = {
   bills: SeedBill[];
   assets: SeedAsset[];
   cash: SeedCash[];
   debts: SeedDebt[];
+  businessUnits: SeedBusinessUnit[];
 };
 
 export const LOGIN_ATTEMPT_LIMIT = 8;
@@ -56,6 +88,8 @@ export const INVITE_DAYS = 7;
 
 const ASSET_CATEGORY_SET = new Set<string>(ASSET_CATEGORIES);
 const CASH_KIND_SET = new Set<string>(CASH_KINDS);
+const UNIT_TYPE_SET = new Set<string>(BUSINESS_UNIT_TYPES);
+const UNIT_STATUS_SET = new Set<string>(BUSINESS_UNIT_STATUSES);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -99,6 +133,11 @@ function requiredBool(value: unknown, field: string): boolean {
   return value;
 }
 
+function optionalBool(value: unknown, field: string, fallback = false): boolean {
+  if (value == null) return fallback;
+  return requiredBool(value, field);
+}
+
 function asArray(value: unknown, field: string): unknown[] {
   if (value == null) return [];
   if (!Array.isArray(value)) {
@@ -130,6 +169,8 @@ function parseAsset(value: unknown, index: number): SeedAsset {
     category: category as AssetCategory,
     valueCents: requiredInt(value.valueCents, `assets[${index}].valueCents`, 0),
     notes: optionalString(value.notes, `assets[${index}].notes`),
+    locked: optionalBool(value.locked, `assets[${index}].locked`),
+    assetKey: optionalString(value.assetKey, `assets[${index}].assetKey`),
   };
 }
 
@@ -145,6 +186,9 @@ function parseCash(value: unknown, index: number): SeedCash {
     accountKind: (accountKind as CashKind | null) ?? null,
     apyBps: optionalInt(value.apyBps, `cash[${index}].apyBps`, 0, 10000),
     notes: optionalString(value.notes, `cash[${index}].notes`),
+    locked: optionalBool(value.locked, `cash[${index}].locked`),
+    showInBusiness: optionalBool(value.showInBusiness, `cash[${index}].showInBusiness`),
+    accountKey: optionalString(value.accountKey, `cash[${index}].accountKey`),
   };
 }
 
@@ -157,8 +201,29 @@ function parseDebt(value: unknown, index: number): SeedDebt {
   };
 }
 
+function parseBusinessUnit(value: unknown, index: number): SeedBusinessUnit {
+  if (!isObject(value)) throw new Error(`SEED_JSON: businessUnits[${index}] must be an object.`);
+  const unitType = requiredString(value.unitType, `businessUnits[${index}].unitType`);
+  if (!UNIT_TYPE_SET.has(unitType)) {
+    throw new Error(`SEED_JSON: businessUnits[${index}].unitType is not a known type.`);
+  }
+  const status = optionalString(value.status, `businessUnits[${index}].status`) ?? "in_stock";
+  if (!UNIT_STATUS_SET.has(status)) {
+    throw new Error(`SEED_JSON: businessUnits[${index}].status is not a known status.`);
+  }
+  const shareBps = value.shareBps == null ? 5000 : requiredInt(value.shareBps, `businessUnits[${index}].shareBps`, 0, 10000);
+  return {
+    name: requiredString(value.name, `businessUnits[${index}].name`),
+    unitType: unitType as BusinessUnitType,
+    purchaseCents: requiredInt(value.purchaseCents, `businessUnits[${index}].purchaseCents`, 0),
+    expectedSaleCents: optionalInt(value.expectedSaleCents, `businessUnits[${index}].expectedSaleCents`, 0),
+    shareBps,
+    status: status as BusinessUnitStatus,
+  };
+}
+
 export function emptySeed(): SeedData {
-  return { bills: [], assets: [], cash: [], debts: [] };
+  return { bills: [], assets: [], cash: [], debts: [], businessUnits: [] };
 }
 
 /** Personal first-run data comes from SEED_JSON, never from source. */
@@ -178,6 +243,7 @@ export function loadSeedFromEnv(raw = process.env.SEED_JSON): SeedData {
     assets: asArray(parsed.assets, "assets").map(parseAsset),
     cash: asArray(parsed.cash, "cash").map(parseCash),
     debts: asArray(parsed.debts, "debts").map(parseDebt),
+    businessUnits: asArray(parsed.businessUnits, "businessUnits").map(parseBusinessUnit),
   };
 }
 

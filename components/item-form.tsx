@@ -25,6 +25,7 @@ export function ItemForm({
     notes?: string;
     accountKind?: string;
     apy?: string;
+    locked?: boolean;
   };
 }) {
   const [state, action, pending] = useActionState(saveItemAction, empty);
@@ -116,6 +117,21 @@ export function ItemForm({
             />
           </div>
         </>
+      ) : null}
+      {kind === "assets" || kind === "cash" ? (
+        <label className="flex items-start gap-3 text-base">
+          <input
+            type="checkbox"
+            name="locked"
+            defaultChecked={initial?.locked ?? false}
+            className="mt-1 size-5 accent-primary"
+          />
+          <span>
+            {kind === "cash"
+              ? "Untouchable — keep this out of spendable cash."
+              : "Locked / long-term — not spendable cash."}
+          </span>
+        </label>
       ) : null}
       {kind === "assets" || kind === "cash" || kind === "debts" ? (
         <div className="flex flex-col gap-2">
