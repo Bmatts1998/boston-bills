@@ -1,0 +1,23 @@
+# Personal bills app. Postgres stays on Neon: paste the pooled DATABASE_URL
+# and SEED_JSON when Render asks. Do not commit those values.
+services:
+  - type: web
+    name: boston-bills
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SEED_JSON
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false
+      - key: OWNER_NAME
+        value: Boston
+      - key: APP_TIMEZONE
+        value: America/Denver
+      - key: NODE_VERSION
+        value: "22"

@@ -1,0 +1,178 @@
+import type { User } from "./auth";
+import { getPool } from "./db";
+import { clampDay, isoDate, timeZone, todayInZone, type YMD } from "./dates";
+import { NotFoundError } from "./errors";
+import { isUuid } from "./validators";
+
+export type BillRecord = {
+  id: string;
+  name: string;
+  amountCents: number | null;
+  dueDay: number;
+  payUrl: string | null;
+  autopay: boolean;
+  paidFrom: string | null;
+  paidAt: string | null;
+};
+
+type BillRow = {
+  id: string;
+  name: string;
+  amount_cents: string | null;
+  due_day: number;
+  pay_url: string | null;
+  autopay: boolean;
+  paid_from: string | null;
+  paid_at: Date | null;
+};
+
+function toBill(row: BillRow): BillRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    amountCents: row.amount_cents == null ? null : Number(row.amount_cents),
+    dueDay: row.due_day,
+    payUrl: row.pay_url,
+    autopay: row.autopay,
+    paidFrom: row.paid_from,
+    paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+  };
+}
+
+function assertOwner(user: User): void {
+  if (user.role !== "owner") throw new NotFoundError();
+}
+
+export async function applyAutopay(year: number, month: number, today = todayInZone()): Promise<void> {
+  if (year !== today.year || month !== today.month) return;
+  const due = await getPool().query<{ id: string; due_day: number }>(
+    `SELECT id, due_day FROM bills WHERE autopay = true`,
+  );
+  for (const bill of due.rows) {
+    const day = clampDay(year, month, bill.due_day);
+    if (today.day < day) continue;
+    await getPool().query(
+      `INSERT INTO payments (bill_id, year, month, paid_at)
+       SELECT $1, $2, $3, (($4::date + time '12:00') AT TIME ZONE $5)
+       WHERE NOT EXISTS (
+         SELECT 1 FROM autopay_skips
+         WHERE bill_id = $1 AND year = $2 AND month = $3
+       )
+       ON CONFLICT (bill_id, year, month) DO NOTHING`,
+      [bill.id, year, month, isoDate({ year, month, day }), timeZone()],
+    );
+  }
+}
+
+export async function listBills(year: number, month: number, today?: YMD): Promise<BillRecord[]> {
+  const current = today ?? todayInZone();
+  if (year === current.year && month === current.month) {
+    await applyAutopay(year, month, current);
+  }
+  const result = await getPool().query<BillRow>(
+    `SELECT b.id, b.name, b.amount_cents, b.due_day, b.pay_url, b.autopay, b.paid_from, p.paid_at
+     FROM bills b
+     LEFT JOIN payments p
+       ON p.bill_id = b.id AND p.year = $1 AND p.month = $2`,
+    [year, month],
+  );
+  return result.rows.map(toBill);
+}
+
+export async function getBill(id: string): Promise<BillRecord | null> {
+  if (!isUuid(id)) return null;
+  const result = await getPool().query<BillRow>(
+    `SELECT id, name, amount_cents, due_day, pay_url, autopay, paid_from, NULL::timestamptz AS paid_at
+     FROM bills WHERE id = $1`,
+    [id],
+  );
+  const row = result.rows[0];
+  return row ? toBill(row) : null;
+}
+
+export async function saveBill(
+  user: User,
+  input: {
+    id?: string;
+    name: string;
+    amountCents: number | null;
+    dueDay: number;
+    payUrl: string | null;
+    autopay: boolean;
+    paidFrom: string | null;
+  },
+): Promise<void> {
+  assertOwner(user);
+  if (input.id) {
+    if (!isUuid(input.id)) throw new NotFoundError();
+    const result = await getPool().query(
+      `UPDATE bills
+       SET name = $1, amount_cents = $2, due_day = $3, pay_url = $4, autopay = $5, paid_from = $6
+       WHERE id = $7`,
+      [
+        input.name,
+        input.amountCents,
+        input.dueDay,
+        input.payUrl,
+        input.autopay,
+        input.paidFrom,
+        input.id,
+      ],
+    );
+    if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
+    return;
+  }
+  await getPool().query(
+    `INSERT INTO bills (name, amount_cents, due_day, pay_url, autopay, paid_from)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [input.name, input.amountCents, input.dueDay, input.payUrl, input.autopay, input.paidFrom],
+  );
+}
+
+export async function deleteBill(user: User, id: string): Promise<void> {
+  assertOwner(user);
+  if (!isUuid(id)) throw new NotFoundError();
+  const result = await getPool().query(`DELETE FROM bills WHERE id = $1`, [id]);
+  if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
+}
+
+export async function setBillPaid(
+  user: User,
+  billId: string,
+  paid: boolean,
+  year: number,
+  month: number,
+): Promise<void> {
+  assertOwner(user);
+  if (!isUuid(billId)) throw new NotFoundError();
+  const exists = await getPool().query<{ autopay: boolean }>(
+    `SELECT autopay FROM bills WHERE id = $1`,
+    [billId],
+  );
+  const bill = exists.rows[0];
+  if (!bill) throw new NotFoundError();
+  if (paid) {
+    await getPool().query(
+      `DELETE FROM autopay_skips WHERE bill_id = $1 AND year = $2 AND month = $3`,
+      [billId, year, month],
+    );
+    await getPool().query(
+      `INSERT INTO payments (bill_id, year, month, paid_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (bill_id, year, month) DO NOTHING`,
+      [billId, year, month],
+    );
+    return;
+  }
+  await getPool().query(
+    `DELETE FROM payments WHERE bill_id = $1 AND year = $2 AND month = $3`,
+    [billId, year, month],
+  );
+  if (bill.autopay) {
+    await getPool().query(
+      `INSERT INTO autopay_skips (bill_id, year, month) VALUES ($1, $2, $3)
+       ON CONFLICT (bill_id, year, month) DO NOTHING`,
+      [billId, year, month],
+    );
+  }
+}
