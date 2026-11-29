@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { autoProfitCents, ownerShareCents, splitUnitName } from "../lib/business-math.ts";
+import { autoProfitCents, ownerShareCents, pooledShareCents, splitUnitName } from "../lib/business-math.ts";
 import { TEST_SEED_JSON } from "./fixtures/seed.ts";
 
 const DB = "postgres://bills:bills@127.0.0.1:5432/bills_test";
@@ -8,6 +8,8 @@ const DB = "postgres://bills:bills@127.0.0.1:5432/bills_test";
 test("owner share and unit name helpers", () => {
   assert.equal(ownerShareCents(8_479_500, 5000), 4_239_750);
   assert.equal(ownerShareCents(5_770_500, 5000), 2_885_250);
+  assert.equal(pooledShareCents([{ amountCents: 1, shareBps: 5000 }, { amountCents: 1, shareBps: 5000 }]), 1);
+  assert.equal(ownerShareCents(1, 5000) + ownerShareCents(1, 5000), 2);
   assert.equal(autoProfitCents(30_000_00, 17_610_00), 12_390_00);
   assert.deepEqual(splitUnitName("2017 Keystone Avalanche 370RD"), {
     year: 2017,
@@ -41,8 +43,8 @@ async function setup() {
   await prepareDatabase();
   await getPool().query(`
     TRUNCATE TABLE
-      payments, autopay_skips, bills, net_worth_snapshots, assets, cash_accounts, liabilities,
-      business_sales, business_units,
+      credit_payments, credit_charges, payments, autopay_skips, bills, net_worth_snapshots,
+      assets, cash_accounts, liabilities, business_sales, business_units,
       invites, sessions, login_attempts, email_codes, pending_auth, trusted_devices, users, app_flags
     RESTART IDENTITY CASCADE
   `);

@@ -31,6 +31,9 @@ export type SeedAsset = {
 export const CASH_KINDS = ["Checking", "Savings", "Cash", "Money market"] as const;
 export type CashKind = (typeof CASH_KINDS)[number];
 
+export const CHARGE_CATEGORIES = ["personal", "business"] as const;
+export type ChargeCategory = (typeof CHARGE_CATEGORIES)[number];
+
 export const BUSINESS_UNIT_TYPES = [
   "Fifth wheel",
   "Travel trailer",

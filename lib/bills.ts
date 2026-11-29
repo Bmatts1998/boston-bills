@@ -1,5 +1,6 @@
 import { budgetScopeUserId, canManageBudget, type User } from "./auth";
-import { getPool } from "./db";
+import { fundBillPayment, unfundBillPayment } from "./cards";
+import { getPool, withTransaction } from "./db";
 import { cycleActive } from "./billing";
 import { clampDay, isoDate, parseISODate, timeZone, todayInZone, type YMD } from "./dates";
 import { NotFoundError } from "./errors";
@@ -54,24 +55,51 @@ export async function applyAutopay(
   today = todayInZone(),
 ): Promise<void> {
   if (year !== today.year || month !== today.month) return;
-  const due = await getPool().query<{ id: string; due_day: number; starts_on: string | Date | null }>(
-    `SELECT id, due_day, starts_on FROM bills WHERE autopay = true AND user_id = $1`,
+  const due = await getPool().query<{
+    id: string;
+    name: string;
+    amount_cents: string | null;
+    due_day: number;
+    starts_on: string | Date | null;
+    paid_from: string | null;
+  }>(
+    `SELECT id, name, amount_cents::text, due_day, starts_on, paid_from
+     FROM bills WHERE autopay = true AND user_id = $1`,
     [userId],
   );
   for (const bill of due.rows) {
     const day = clampDay(year, month, bill.due_day);
     if (today.day < day) continue;
     if (!cycleActive(year, month, bill.due_day, parseISODate(bill.starts_on))) continue;
-    await getPool().query(
-      `INSERT INTO payments (bill_id, year, month, paid_at)
-       SELECT $1, $2, $3, (($4::date + time '12:00') AT TIME ZONE $5)
-       WHERE NOT EXISTS (
-         SELECT 1 FROM autopay_skips
-         WHERE bill_id = $1 AND year = $2 AND month = $3
-       )
-       ON CONFLICT (bill_id, year, month) DO NOTHING`,
-      [bill.id, year, month, isoDate({ year, month, day }), timeZone()],
-    );
+    const chargedOn = isoDate({ year, month, day });
+    await withTransaction(async (client) => {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO payments (bill_id, year, month, paid_at)
+         SELECT $1, $2, $3, (($4::date + time '12:00') AT TIME ZONE $5)
+         WHERE NOT EXISTS (
+           SELECT 1 FROM autopay_skips
+           WHERE bill_id = $1 AND year = $2 AND month = $3
+         )
+         ON CONFLICT (bill_id, year, month) DO NOTHING
+         RETURNING id`,
+        [bill.id, year, month, chargedOn, timeZone()],
+      );
+      const paymentId = inserted.rows[0]?.id;
+      if (!paymentId) return;
+      const funded = await fundBillPayment(client, userId, paymentId, {
+        amountCents: bill.amount_cents == null ? null : Number(bill.amount_cents),
+        billName: bill.name,
+        billId: bill.id,
+        year,
+        month,
+        paidFrom: bill.paid_from,
+        chargedOn,
+      });
+      if (funded) {
+        const { writeSnapshotForUserId } = await import("./networth");
+        await writeSnapshotForUserId(userId, today, client);
+      }
+    });
   }
 }
 
@@ -153,11 +181,26 @@ export async function saveBill(
 export async function deleteBill(user: User, id: string): Promise<void> {
   assertBudgetUser(user);
   if (!isUuid(id)) throw new NotFoundError();
-  const result = await getPool().query(`DELETE FROM bills WHERE id = $1 AND user_id = $2`, [
-    id,
-    user.id,
-  ]);
-  if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
+  const { writeSnapshotFor } = await import("./networth");
+  await withTransaction(async (client) => {
+    const payments = await client.query<{ id: string }>(
+      `SELECT p.id
+       FROM payments p
+       JOIN bills b ON b.id = p.bill_id
+       WHERE b.id = $1 AND b.user_id = $2`,
+      [id, user.id],
+    );
+    let moved = false;
+    for (const payment of payments.rows) {
+      if (await unfundBillPayment(client, user.id, payment.id)) moved = true;
+    }
+    const result = await client.query(`DELETE FROM bills WHERE id = $1 AND user_id = $2`, [
+      id,
+      user.id,
+    ]);
+    if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
+    if (moved) await writeSnapshotFor(user, todayInZone(), client);
+  });
 }
 
 export async function setBillPaid(
@@ -166,37 +209,70 @@ export async function setBillPaid(
   paid: boolean,
   year: number,
   month: number,
+  payFrom?: string | null,
 ): Promise<void> {
   assertBudgetUser(user);
   if (!isUuid(billId)) throw new NotFoundError();
-  const exists = await getPool().query<{ autopay: boolean }>(
-    `SELECT autopay FROM bills WHERE id = $1 AND user_id = $2`,
-    [billId, user.id],
-  );
-  const bill = exists.rows[0];
-  if (!bill) throw new NotFoundError();
-  if (paid) {
-    await getPool().query(
-      `DELETE FROM autopay_skips WHERE bill_id = $1 AND year = $2 AND month = $3`,
+  const { writeSnapshotFor } = await import("./networth");
+  await withTransaction(async (client) => {
+    const exists = await client.query<{
+      autopay: boolean;
+      name: string;
+      amount_cents: string | null;
+      paid_from: string | null;
+    }>(
+      `SELECT autopay, name, amount_cents::text, paid_from FROM bills WHERE id = $1 AND user_id = $2`,
+      [billId, user.id],
+    );
+    const bill = exists.rows[0];
+    if (!bill) throw new NotFoundError();
+    const today = todayInZone();
+    if (paid) {
+      await client.query(
+        `DELETE FROM autopay_skips WHERE bill_id = $1 AND year = $2 AND month = $3`,
+        [billId, year, month],
+      );
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO payments (bill_id, year, month, paid_at)
+         VALUES ($1, $2, $3, now())
+         ON CONFLICT (bill_id, year, month) DO NOTHING
+         RETURNING id`,
+        [billId, year, month],
+      );
+      const paymentId = inserted.rows[0]?.id;
+      if (!paymentId) return;
+      const funded = await fundBillPayment(client, user.id, paymentId, {
+        amountCents: bill.amount_cents == null ? null : Number(bill.amount_cents),
+        billName: bill.name,
+        billId,
+        year,
+        month,
+        paidFrom: bill.paid_from,
+        payFrom,
+        chargedOn: isoDate(today),
+      });
+      if (funded) await writeSnapshotFor(user, today, client);
+      return;
+    }
+    const payment = await client.query<{ id: string }>(
+      `SELECT id FROM payments WHERE bill_id = $1 AND year = $2 AND month = $3`,
       [billId, year, month],
     );
-    await getPool().query(
-      `INSERT INTO payments (bill_id, year, month, paid_at)
-       VALUES ($1, $2, $3, now())
-       ON CONFLICT (bill_id, year, month) DO NOTHING`,
+    let moved = false;
+    if (payment.rows[0]) {
+      moved = await unfundBillPayment(client, user.id, payment.rows[0].id);
+    }
+    await client.query(
+      `DELETE FROM payments WHERE bill_id = $1 AND year = $2 AND month = $3`,
       [billId, year, month],
     );
-    return;
-  }
-  await getPool().query(
-    `DELETE FROM payments WHERE bill_id = $1 AND year = $2 AND month = $3`,
-    [billId, year, month],
-  );
-  if (bill.autopay) {
-    await getPool().query(
-      `INSERT INTO autopay_skips (bill_id, year, month) VALUES ($1, $2, $3)
-       ON CONFLICT (bill_id, year, month) DO NOTHING`,
-      [billId, year, month],
-    );
-  }
+    if (bill.autopay) {
+      await client.query(
+        `INSERT INTO autopay_skips (bill_id, year, month) VALUES ($1, $2, $3)
+         ON CONFLICT (bill_id, year, month) DO NOTHING`,
+        [billId, year, month],
+      );
+    }
+    if (moved) await writeSnapshotFor(user, today, client);
+  });
 }

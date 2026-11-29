@@ -1,6 +1,6 @@
 import type pg from "pg";
 import type { User } from "./auth";
-import { autoProfitCents, ownerShareCents, splitUnitName } from "./business-math";
+import { autoProfitCents, ownerShareCents, pooledShareCents, splitUnitName } from "./business-math";
 import type { BusinessSaleType, BusinessUnitStatus, BusinessUnitType } from "./constants";
 import { getPool, withTransaction } from "./db";
 import { NotFoundError } from "./errors";
@@ -168,10 +168,11 @@ export async function inStockBusinessShareCents(
      WHERE user_id = $1 AND status = 'in_stock'`,
     [userId],
   );
-  return result.rows.reduce(
-    (sum, row) =>
-      sum + ownerShareCents(cents(row.purchase_cents) + cents(row.expense_cents), row.share_bps),
-    0,
+  return pooledShareCents(
+    result.rows.map((row) => ({
+      amountCents: cents(row.purchase_cents) + cents(row.expense_cents),
+      shareBps: row.share_bps,
+    })),
   );
 }
 
@@ -182,19 +183,26 @@ function totalsFrom(units: BusinessUnit[]): BusinessTotals {
     purchaseCents: inStock.reduce((sum, unit) => sum + unit.purchaseCents, 0),
     expenseCents: inStock.reduce((sum, unit) => sum + unit.expenseCents, 0),
     costBasisCents: inStock.reduce((sum, unit) => sum + unit.costBasisCents, 0),
-    shareOfCostCents: inStock.reduce((sum, unit) => sum + unit.shareOfCostCents, 0),
+    shareOfCostCents: pooledShareCents(
+      inStock.map((unit) => ({ amountCents: unit.costBasisCents, shareBps: unit.shareBps })),
+    ),
     expectedSaleCents: inStock.reduce((sum, unit) => sum + (unit.expectedSaleCents ?? 0), 0),
-    shareOfExpectedSaleCents: inStock.reduce(
-      (sum, unit) => sum + (unit.shareOfExpectedSaleCents ?? 0),
-      0,
+    shareOfExpectedSaleCents: pooledShareCents(
+      inStock
+        .filter((unit) => unit.expectedSaleCents != null)
+        .map((unit) => ({ amountCents: unit.expectedSaleCents ?? 0, shareBps: unit.shareBps })),
     ),
     expectedProfitCents: inStock.reduce((sum, unit) => {
       if (unit.expectedSaleCents == null) return sum;
       return sum + (unit.expectedSaleCents - unit.costBasisCents);
     }, 0),
-    shareOfExpectedProfitCents: inStock.reduce(
-      (sum, unit) => sum + (unit.shareOfExpectedProfitCents ?? 0),
-      0,
+    shareOfExpectedProfitCents: pooledShareCents(
+      inStock
+        .filter((unit) => unit.expectedSaleCents != null)
+        .map((unit) => ({
+          amountCents: (unit.expectedSaleCents ?? 0) - unit.costBasisCents,
+          shareBps: unit.shareBps,
+        })),
     ),
   };
 }

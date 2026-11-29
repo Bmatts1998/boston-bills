@@ -3,6 +3,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { MarkPaidButton } from "@/components/mark-paid";
 import type { PresentedBill } from "@/lib/billing";
 import { STATUS_LABEL } from "@/lib/billing";
+import type { PayFromAccount } from "@/lib/card-constants";
 import type { BillRecord } from "@/lib/bills";
 import { formatDueLabel, formatPaid, todayInZone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
@@ -19,9 +20,13 @@ const pill: Record<string, string> = {
 export function BillCard({
   bill,
   owner,
+  accounts,
+  defaultPayFrom,
 }: {
   bill: PresentedBill<BillRecord & { paid: boolean }>;
   owner: boolean;
+  accounts: PayFromAccount[];
+  defaultPayFrom: string;
 }) {
   const payUrl = safePayUrl(bill.payUrl);
   return (
@@ -75,7 +80,14 @@ export function BillCard({
             Add pay link
           </Link>
         ) : null}
-        {owner ? <MarkPaidButton billId={bill.id} paid={bill.status === "paid"} /> : null}
+        {owner ? (
+          <MarkPaidButton
+            billId={bill.id}
+            paid={bill.status === "paid"}
+            accounts={accounts}
+            defaultPayFrom={defaultPayFrom}
+          />
+        ) : null}
         {owner ? (
           <Link href={`/bills/${bill.id}`} className="inline-flex h-12 items-center text-base font-medium text-primary">
             Edit

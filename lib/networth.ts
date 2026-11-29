@@ -2,9 +2,10 @@ import type pg from "pg";
 import { canManageBudget, type User } from "./auth";
 import { getPool, withTransaction } from "./db";
 import { isoDate, todayInZone, type YMD } from "./dates";
-import { NotFoundError } from "./errors";
-import { ownerShareCents } from "./business-math";
+import { AppError, NotFoundError } from "./errors";
+import { pooledShareCents } from "./business-math";
 import type { AssetCategory, CashKind } from "./constants";
+import { unpaidCardDebtCents } from "./cards";
 import { isUuid } from "./validators";
 
 export type Asset = {
@@ -43,6 +44,7 @@ export type NetWorthData = {
   cash: CashAccount[];
   debts: NamedBalance[];
   businessShareCents: number;
+  cardDebtCents: number;
   totals: {
     assets: number;
     cash: number;
@@ -71,10 +73,11 @@ async function ownedBusinessShareCents(client: pg.PoolClient | pg.Pool, userId: 
      WHERE user_id = $1 AND status = 'in_stock'`,
     [userId],
   );
-  return result.rows.reduce(
-    (sum, row) =>
-      sum + ownerShareCents(cents(row.purchase_cents) + cents(row.expense_cents), row.share_bps),
-    0,
+  return pooledShareCents(
+    result.rows.map((row) => ({
+      amountCents: cents(row.purchase_cents) + cents(row.expense_cents),
+      shareBps: row.share_bps,
+    })),
   );
 }
 
@@ -92,7 +95,7 @@ async function insertSnapshot(client: pg.PoolClient, userId: string, day: YMD): 
   );
   const assets = cents(totals.rows[0].assets) + await ownedBusinessShareCents(client, userId);
   const cash = cents(totals.rows[0].cash);
-  const liabilities = cents(totals.rows[0].liabilities);
+  const liabilities = cents(totals.rows[0].liabilities) + await unpaidCardDebtCents(client, userId);
   const net = assets + cash - liabilities;
   await client.query(
     `INSERT INTO net_worth_snapshots
@@ -198,12 +201,15 @@ export async function loadNetWorth(user: User): Promise<NetWorthData> {
     .filter((row) => !row.locked)
     .reduce((sum, row) => sum + row.balanceCents, 0);
   const setAside = cashTotal - spendableCash;
-  const debtTotal = debtRows.reduce((sum, row) => sum + row.balanceCents, 0);
+  const listedDebts = debtRows.reduce((sum, row) => sum + row.balanceCents, 0);
+  const cardDebtCents = await unpaidCardDebtCents(getPool(), user.id);
+  const debtTotal = listedDebts + cardDebtCents;
   return {
     assets: assetRows,
     cash: cashRows,
     debts: debtRows,
     businessShareCents,
+    cardDebtCents,
     totals: {
       assets: assetTotal,
       cash: cashTotal,
@@ -365,6 +371,18 @@ export async function deleteOwnedItem(
     kind === "assets" ? "assets" : kind === "cash" ? "cash_accounts" : "liabilities";
   await mutate(user, async (client) => {
     if (!isUuid(id)) throw new NotFoundError();
+    if (kind === "cash") {
+      const used = await client.query(
+        `SELECT 1 FROM payments WHERE cash_account_id = $1
+         UNION ALL
+         SELECT 1 FROM credit_payments WHERE cash_account_id = $1
+         LIMIT 1`,
+        [id],
+      );
+      if ((used.rowCount ?? 0) > 0) {
+        throw new AppError("This account was used to pay a bill or card. Undo those payments first.");
+      }
+    }
     const result = await client.query(`DELETE FROM ${table} WHERE id = $1 AND user_id = $2`, [
       id,
       user.id,
@@ -463,5 +481,20 @@ export async function writeSnapshotFor(
   }
   await withTransaction(async (tx) => {
     await insertSnapshot(tx, user.id, taken);
+  });
+}
+
+export async function writeSnapshotForUserId(
+  userId: string,
+  day?: YMD,
+  client?: pg.PoolClient,
+): Promise<void> {
+  const taken = day ?? todayInZone();
+  if (client) {
+    await insertSnapshot(client, userId, taken);
+    return;
+  }
+  await withTransaction(async (tx) => {
+    await insertSnapshot(tx, userId, taken);
   });
 }

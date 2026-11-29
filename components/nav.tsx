@@ -2,20 +2,23 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Briefcase, Landmark, Receipt, Settings } from "lucide-react";
+import { Briefcase, CreditCard, Landmark, Receipt, Settings } from "lucide-react";
 import { cn } from "cn";
 
 export function Nav({
   showNetWorth,
   showBusiness,
+  showCards,
 }: {
   showNetWorth: boolean;
   showBusiness: boolean;
+  showCards: boolean;
 }) {
   const pathname = usePathname();
   const bills =
     pathname === "/" || pathname.startsWith("/bills") || pathname.startsWith("/history");
   const business = pathname.startsWith("/business");
+  const cards = pathname.startsWith("/cards");
   const net = pathname.startsWith("/net-worth");
   const settings = pathname.startsWith("/settings");
 
@@ -33,6 +36,9 @@ export function Nav({
             label="Business"
             icon={<Briefcase aria-hidden />}
           />
+        ) : null}
+        {showCards ? (
+          <Tab href="/cards" active={cards} label="Cards" icon={<CreditCard aria-hidden />} />
         ) : null}
         {showNetWorth ? (
           <Tab

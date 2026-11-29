@@ -19,6 +19,9 @@ export default async function BusinessPage() {
         <p className="mt-1 text-sm text-muted-foreground">
           Units you paid cash for, your share, and a sales log. Only you can see this.
         </p>
+        <Link href="/cards" className="mt-3 inline-flex h-12 items-center text-base font-medium text-primary">
+          Credit cards
+        </Link>
       </header>
 
       <section className="rounded-2xl bg-primary px-4 py-5 text-primary-foreground">

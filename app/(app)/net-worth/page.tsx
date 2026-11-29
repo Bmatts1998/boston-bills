@@ -13,7 +13,7 @@ export default async function NetWorthPage() {
   if (user.role !== "owner" && user.role !== "family") notFound();
   const data = await loadNetWorth(user);
   const empty =
-    data.assets.length + data.cash.length + data.debts.length === 0 && data.businessShareCents === 0;
+    data.assets.length + data.cash.length + data.debts.length === 0 && data.businessShareCents === 0 && data.cardDebtCents === 0;
 
   return (
     <div className="flex flex-col gap-4 pt-2">
@@ -76,8 +76,9 @@ export default async function NetWorthPage() {
         addHref="/net-worth/debts/new"
         addLabel="Add debt"
         empty="No debts yet."
-        count={data.debts.length}
+        count={data.debts.length + (data.cardDebtCents > 0 ? 1 : 0)}
       >
+        {data.cardDebtCents > 0 ? <CardDebtRow amount={data.cardDebtCents} /> : null}
         {data.debts.map((debt) => (
           <BalanceRow key={debt.id} kind="debts" item={debt} hrefBase="/net-worth/debts" />
         ))}
@@ -221,5 +222,20 @@ function BalanceRow({
         label={`${item.name} balance`}
       />
     </article>
+  );
+}
+
+function CardDebtRow({ amount }: { amount: number }) {
+  return (
+    <Link
+      href="/cards"
+      className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4"
+    >
+      <div>
+        <p className="text-lg font-semibold">Credit cards</p>
+        <p className="text-sm text-muted-foreground">Unpaid charges</p>
+      </div>
+      <p className="text-lg font-semibold tabular-nums">{formatMoney(amount)}</p>
+    </Link>
   );
 }

@@ -3,11 +3,13 @@ import {
   BUSINESS_SALE_TYPES,
   BUSINESS_UNIT_STATUSES,
   BUSINESS_UNIT_TYPES,
+  CHARGE_CATEGORIES,
   INVITE_KINDS,
   type AssetCategory,
   type BusinessSaleType,
   type BusinessUnitStatus,
   type BusinessUnitType,
+  type ChargeCategory,
   type InviteKind,
 } from "./constants";
 import { AppError } from "./errors";
@@ -44,6 +46,15 @@ export function parseItemName(input: string): string {
     throw new AppError("Use a name up to 60 characters.");
   }
   if (/[\u0000-\u001F]/.test(name)) throw new AppError("That name won’t work.");
+  return name;
+}
+
+export function parseChargeDescription(input: string): string {
+  const name = input.trim().replace(/\s+/g, " ");
+  if (name.length < 1 || name.length > 80) {
+    throw new AppError("Use a description up to 80 characters.");
+  }
+  if (/[\u0000-\u001F]/.test(name)) throw new AppError("That description won’t work.");
   return name;
 }
 
@@ -224,10 +235,10 @@ export function parseSaleType(input: string): BusinessSaleType {
   return match;
 }
 
-export function parseSoldOn(input: string): string {
+export function parseOnDate(input: string, message = "Enter the date."): string {
   const value = input.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new AppError("Enter the date sold.");
+    throw new AppError(message);
   }
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
@@ -239,6 +250,24 @@ export function parseSoldOn(input: string): string {
     throw new AppError("Enter a real date.");
   }
   if (year < 2000 || year > 3000) throw new AppError("Enter a date in range.");
+  return value;
+}
+
+export function parseSoldOn(input: string): string {
+  return parseOnDate(input, "Enter the date sold.");
+}
+
+export function parseChargeCategory(input: string): ChargeCategory {
+  const match = CHARGE_CATEGORIES.find((type) => type === input);
+  if (!match) throw new AppError("Choose personal or business.");
+  return match;
+}
+
+export function parseCardName(input: string): string | null {
+  const value = input.trim().replace(/\s+/g, " ");
+  if (!value) return null;
+  if (value.length > 60) throw new AppError("Keep the card name under 60 characters.");
+  if (/[\u0000-\u001F]/.test(value)) throw new AppError("That card name won’t work.");
   return value;
 }
 

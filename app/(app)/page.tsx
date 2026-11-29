@@ -4,6 +4,7 @@ import { BillCard } from "@/components/bill-card";
 import { canManageBudget, canSeeBills, ownerName } from "@/lib/auth";
 import { presentBills, summarize } from "@/lib/billing";
 import { listBills } from "@/lib/bills";
+import { defaultPayFromValue, listPayFromAccounts } from "@/lib/cards";
 import { requireUser } from "@/lib/current-user";
 import { formatDueLabel, formatMonth, todayInZone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
@@ -25,6 +26,7 @@ export default async function HomePage() {
 
   const today = todayInZone();
   const records = await listBills(user, today.year, today.month);
+  const accounts = canManageBudget(user) ? await listPayFromAccounts(user.id) : [];
   const bills = presentBills(
     records.map((bill) => ({ ...bill, paid: bill.paidAt != null })),
     today,
@@ -94,7 +96,13 @@ export default async function HomePage() {
 
       <div className="flex flex-col gap-3">
         {bills.map((bill) => (
-          <BillCard key={bill.id} bill={bill} owner={canEdit} />
+          <BillCard
+            key={bill.id}
+            bill={bill}
+            owner={canEdit}
+            accounts={accounts}
+            defaultPayFrom={defaultPayFromValue(accounts, bill.paidFrom)}
+          />
         ))}
       </div>
     </div>

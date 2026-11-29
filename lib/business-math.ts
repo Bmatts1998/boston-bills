@@ -22,3 +22,14 @@ export function splitUnitName(name: string): { year: number | null; make: string
   if (parts.length === 1) return { year, make: parts[0], model: parts[0] };
   return { year, make: parts[0], model: parts.slice(1).join(" ") };
 }
+
+/** Round once after summing exact shares so a 50% total matches half the cost. */
+export function pooledShareCents(parts: { amountCents: number; shareBps: number }[]): number {
+  const exact = parts.reduce((sum, part) => {
+    if (!Number.isSafeInteger(part.amountCents) || !Number.isSafeInteger(part.shareBps)) {
+      throw new Error("Amount is out of range.");
+    }
+    return sum + part.amountCents * part.shareBps;
+  }, 0);
+  return Math.round(exact / 10_000);
+}

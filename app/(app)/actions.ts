@@ -68,6 +68,9 @@ export async function deleteBillAction(formData: FormData): Promise<void> {
     await deleteBill(user, String(formData.get("id") ?? ""));
     revalidatePath("/");
     revalidatePath("/history");
+    revalidatePath("/cards");
+    revalidatePath("/net-worth");
+    revalidatePath("/business");
     redirect("/");
   });
 }
@@ -79,15 +82,20 @@ export async function togglePaidAction(
   return runAction(async () => {
     const user = await requireBudgetUser();
     const today = todayInZone();
+    const paying = formData.get("intent") === "pay";
     await setBillPaid(
       user,
       String(formData.get("billId") ?? ""),
-      formData.get("intent") === "pay",
+      paying,
       today.year,
       today.month,
+      paying ? String(formData.get("payFrom") ?? "") : null,
     );
     revalidatePath("/");
     revalidatePath("/history");
+    revalidatePath("/cards");
+    revalidatePath("/net-worth");
+    revalidatePath("/business");
     return {};
   });
 }

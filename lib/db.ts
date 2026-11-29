@@ -319,7 +319,46 @@ CREATE TABLE IF NOT EXISTS business_sales (
     sale_type = 'retail' OR tax_cents IS NULL OR tax_cents = 0
   )
 );
+
 CREATE INDEX IF NOT EXISTS business_sales_user_sold_on ON business_sales (user_id, sold_on DESC);
+
+CREATE TABLE IF NOT EXISTS credit_charges (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  charged_on date NOT NULL,
+  description text NOT NULL CHECK (char_length(description) BETWEEN 1 AND 80),
+  amount_cents bigint NOT NULL CHECK (amount_cents > 0),
+  category text NOT NULL CHECK (category IN ('personal', 'business')),
+  card_name text CHECK (card_name IS NULL OR char_length(card_name) BETWEEN 1 AND 60),
+  bill_id uuid REFERENCES bills (id) ON DELETE SET NULL,
+  bill_year smallint,
+  bill_month smallint,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS credit_charges_user_charged_on ON credit_charges (user_id, charged_on DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS credit_charges_bill_cycle
+  ON credit_charges (user_id, bill_id, bill_year, bill_month)
+  WHERE bill_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS credit_payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  charge_id uuid NOT NULL REFERENCES credit_charges (id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  paid_on date NOT NULL,
+  amount_cents bigint NOT NULL CHECK (amount_cents > 0),
+  cash_account_id uuid NOT NULL REFERENCES cash_accounts (id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS credit_payments_charge ON credit_payments (charge_id);
+
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS cash_account_id uuid REFERENCES cash_accounts (id);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS credit_charge_id uuid REFERENCES credit_charges (id);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS funded_cents bigint;
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_funded_nonneg;
+ALTER TABLE payments ADD CONSTRAINT payments_funded_nonneg
+  CHECK (funded_cents IS NULL OR funded_cents >= 0);
+
 `;
 
 

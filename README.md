@@ -8,10 +8,11 @@ There is no public signup. Only people the owner invites can create an account. 
 
 - Monthly bills with name, amount (blank until you know it), due day, and a pay link.
 - Status for this month: Paid, Due soon (within 3 days), Overdue, or Upcoming. The list is ordered by the next due date.
-- One tap marks a bill paid for this month and records the date. Undo removes it. History shows past months.
-- A bill can be marked autopay. On its due day it is recorded as paid, and you can still undo that for the month. Each bill can also say which account it is paid from.
+- One tap marks a bill paid for this month and records the date. When you mark it paid, you choose the account it comes from (or credit card). That amount leaves the account, or becomes an unpaid card charge. Undo puts the money back. History shows past months.
+- A bill can be marked autopay. On its due day it is recorded as paid from the bill’s usual account, and you can still undo that for the month. Payments already recorded before this funding started are left alone.
 - Summary: what’s left, total due, total paid, and what’s next. Bills with no amount are left out of the totals.
-- Net worth: assets, cash, and debts for that person’s budget. Net worth is assets + cash − debts. Cash accounts can record a type and an APY. Each day you change a value, that day’s snapshot is saved, and a line chart shows the history. The owner and family members each see only their own numbers.
+- Net worth: assets, cash, and debts for that person’s budget. Net worth is assets + cash − debts. Unpaid credit card charges count as a debt. Cash accounts can record a type and an APY. Each day you change a value, that day’s snapshot is saved, and a line chart shows the history. The owner and family members each see only their own numbers.
+- Credit cards: log a charge (date, description, amount, personal or business, optional card name), see unpaid totals, and record full or partial payments from a cash account. Autopay bills paid from a credit card, like a membership, already appear here when they run — don’t add them twice.
 - Viewer invites can be allowed a read-only view of the owner’s bills. Viewers never see net worth, and they cannot add, edit, or mark bills paid. Family members start with an empty budget of their own and cannot see anyone else’s data.
 
 Optional first-run data can be supplied in the `SEED_JSON` environment variable. It is inserted once, when the owner account is created on an empty database. Later edits are left alone, and family members always start empty. Restarting the app does not re-seed. If `SEED_JSON` is unset, the lists start empty.
@@ -119,4 +120,12 @@ npm run dev    # http://127.0.0.1:43123
 npm test       # status rules plus database tests
 npm run build
 npm start      # respects PORT, binds 0.0.0.0
+```
+
+Budget Boi helpers (need `DATABASE_URL`; not public HTTP routes):
+
+```bash
+npx tsx scripts/add-sale.ts --sold-on 2026-11-01 --year 2021 --make Demo --model Trailer --purchase 10000 --sale 16000 --type retail --tax 0
+npx tsx scripts/add-charge.ts --date 2026-11-29 --description "Fuel" --amount 40 --category personal
+npx tsx scripts/pay-charge.ts --id CHARGE_ID --amount 40 --account "Savings" --date 2026-11-29
 ```
