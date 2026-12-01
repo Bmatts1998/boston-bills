@@ -255,6 +255,15 @@ CREATE INDEX IF NOT EXISTS trusted_devices_user_id ON trusted_devices (user_id);
 
 ALTER TABLE bills ADD COLUMN IF NOT EXISTS starts_on date;
 
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS loan_balance_cents bigint;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS interest_milli_bps integer;
+ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_loan_balance_nonneg;
+ALTER TABLE bills ADD CONSTRAINT bills_loan_balance_nonneg
+  CHECK (loan_balance_cents IS NULL OR loan_balance_cents >= 0);
+ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_interest_milli_bps_range;
+ALTER TABLE bills ADD CONSTRAINT bills_interest_milli_bps_range
+  CHECK (interest_milli_bps IS NULL OR interest_milli_bps >= 0);
+
 ALTER TABLE cash_accounts DROP CONSTRAINT IF EXISTS cash_accounts_kind_check;
 ALTER TABLE cash_accounts ADD CONSTRAINT cash_accounts_kind_check
   CHECK (account_kind IS NULL OR account_kind IN ('Checking', 'Savings', 'Cash', 'Money market'));
