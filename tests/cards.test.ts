@@ -286,12 +286,13 @@ test("autopay funds new payments from paid_from, is not retroactive, and does no
       autopay: true,
       paidFrom: "Business checking",
     });
-    const old = (await bills.listBills(owner, today.year, today.month, { ...today, day: 1 })).find(
-      (row) => row.name === "Old dues",
+    const oldRow = await getPool().query<{ id: string }>(
+      `SELECT id FROM bills WHERE user_id = $1 AND name = 'Old dues'`,
+      [owner.id],
     );
+    const old = oldRow.rows[0];
     assert.ok(old);
-    // listBills with a past day in the same month still runs applyAutopay only when year/month == today.
-    // Insert a pre-existing unfunded payment before the first current-month apply.
+    // Insert a pre-existing unfunded payment before the first current-month applyAutopay.
     await getPool().query(
       `INSERT INTO payments (bill_id, year, month, paid_at)
        VALUES ($1, $2, $3, now())`,
@@ -343,6 +344,43 @@ test("autopay funds new payments from paid_from, is not retroactive, and does no
       (await cards.listPayFromAccounts(owner.id)).find((row) => row.name === "Business checking")
         ?.balanceCents,
       47_000,
+    );
+  } finally {
+    const { closePool } = await import("../lib/db.ts");
+    await closePool();
+  }
+});
+
+test("listBills still loads when an autopay bill cannot be funded", async () => {
+  const ctx = await setup();
+  try {
+    const { bills, networth, owner, todayInZone } = ctx;
+    const today = todayInZone();
+    await networth.saveCash(owner, {
+      name: "Business checking",
+      balanceCents: 31_053,
+      accountKind: "Checking",
+      apyBps: null,
+      notes: null,
+    });
+    await bills.saveBill(owner, {
+      name: "Policy premium",
+      amountCents: 40_896,
+      dueDay: today.day,
+      payUrl: null,
+      autopay: true,
+      paidFrom: "Business checking",
+    });
+    const listed = await bills.listBills(owner, today.year, today.month, today);
+    const insurance = listed.find((row) => row.name === "Policy premium");
+    assert.ok(insurance);
+    assert.equal(insurance.amountCents, 40_896);
+    assert.equal(insurance.paidAt, null);
+    assert.equal(
+      (await (await import("../lib/cards.ts")).listPayFromAccounts(owner.id)).find(
+        (row) => row.name === "Business checking",
+      )?.balanceCents,
+      31_053,
     );
   } finally {
     const { closePool } = await import("../lib/db.ts");

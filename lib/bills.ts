@@ -3,7 +3,7 @@ import { fundBillPayment, unfundBillPayment } from "./cards";
 import { getPool, withTransaction } from "./db";
 import { cycleActive } from "./billing";
 import { clampDay, isoDate, parseISODate, timeZone, todayInZone, type YMD } from "./dates";
-import { NotFoundError } from "./errors";
+import { AppError, NotFoundError } from "./errors";
 import { isUuid } from "./validators";
 
 export type BillRecord = {
@@ -72,34 +72,41 @@ export async function applyAutopay(
     if (today.day < day) continue;
     if (!cycleActive(year, month, bill.due_day, parseISODate(bill.starts_on))) continue;
     const chargedOn = isoDate({ year, month, day });
-    await withTransaction(async (client) => {
-      const inserted = await client.query<{ id: string }>(
-        `INSERT INTO payments (bill_id, year, month, paid_at)
-         SELECT $1, $2, $3, (($4::date + time '12:00') AT TIME ZONE $5)
-         WHERE NOT EXISTS (
-           SELECT 1 FROM autopay_skips
-           WHERE bill_id = $1 AND year = $2 AND month = $3
-         )
-         ON CONFLICT (bill_id, year, month) DO NOTHING
-         RETURNING id`,
-        [bill.id, year, month, chargedOn, timeZone()],
-      );
-      const paymentId = inserted.rows[0]?.id;
-      if (!paymentId) return;
-      const funded = await fundBillPayment(client, userId, paymentId, {
-        amountCents: bill.amount_cents == null ? null : Number(bill.amount_cents),
-        billName: bill.name,
-        billId: bill.id,
-        year,
-        month,
-        paidFrom: bill.paid_from,
-        chargedOn,
+    try {
+      await withTransaction(async (client) => {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO payments (bill_id, year, month, paid_at)
+           SELECT $1, $2, $3, (($4::date + time '12:00') AT TIME ZONE $5)
+           WHERE NOT EXISTS (
+             SELECT 1 FROM autopay_skips
+             WHERE bill_id = $1 AND year = $2 AND month = $3
+           )
+           ON CONFLICT (bill_id, year, month) DO NOTHING
+           RETURNING id`,
+          [bill.id, year, month, chargedOn, timeZone()],
+        );
+        const paymentId = inserted.rows[0]?.id;
+        if (!paymentId) return;
+        const funded = await fundBillPayment(client, userId, paymentId, {
+          amountCents: bill.amount_cents == null ? null : Number(bill.amount_cents),
+          billName: bill.name,
+          billId: bill.id,
+          year,
+          month,
+          paidFrom: bill.paid_from,
+          chargedOn,
+        });
+        if (funded) {
+          const { writeSnapshotForUserId } = await import("./networth");
+          await writeSnapshotForUserId(userId, today, client);
+        }
       });
-      if (funded) {
-        const { writeSnapshotForUserId } = await import("./networth");
-        await writeSnapshotForUserId(userId, today, client);
-      }
-    });
+    } catch (error) {
+      // Leave this bill unpaid if funding fails (for example, not enough in the account).
+      // Don't fail the whole bills list.
+      if (error instanceof AppError) continue;
+      throw error;
+    }
   }
 }
 
