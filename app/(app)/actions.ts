@@ -35,6 +35,7 @@ import {
   parseDueDay,
   parseEmail,
   parseInviteKind,
+  parseInterestMilliBps,
   parsePaidFrom,
   parsePassword,
   parsePayUrl,
@@ -55,6 +56,8 @@ export async function saveBillAction(
       payUrl: parsePayUrl(String(formData.get("payUrl") ?? "")),
       autopay: formData.get("autopay") === "on",
       paidFrom: parsePaidFrom(String(formData.get("paidFrom") ?? "")),
+      loanBalanceCents: parseAmountToCents(String(formData.get("loanBalance") ?? "")),
+      interestMilliBps: parseInterestMilliBps(String(formData.get("interestRate") ?? "")),
     });
     revalidatePath("/");
     revalidatePath("/history");

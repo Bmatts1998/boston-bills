@@ -72,6 +72,20 @@ export function parseApy(input: string): number | null {
   return bps;
 }
 
+export function parseInterestMilliBps(input: string): number | null {
+  const trimmed = input.trim().replace(/%/g, "");
+  if (!trimmed) return null;
+  if (!/^\d+(\.\d{1,3})?$/.test(trimmed)) {
+    throw new AppError("Enter an interest rate like 6.625, or leave it blank.");
+  }
+  const [whole, fraction = ""] = trimmed.split(".");
+  const milli = Number(whole) * 1000 + Number(fraction.padEnd(3, "0").slice(0, 3));
+  if (!Number.isSafeInteger(milli) || milli > 100_000) {
+    throw new AppError("Interest can’t be more than 100%.");
+  }
+  return milli;
+}
+
 export function parseCashKind(input: string): "Checking" | "Savings" | "Cash" | "Money market" | null {
   const value = input.trim();
   if (!value) return null;

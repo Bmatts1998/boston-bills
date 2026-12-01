@@ -6,7 +6,7 @@ import { STATUS_LABEL } from "@/lib/billing";
 import type { PayFromAccount } from "@/lib/card-constants";
 import type { BillRecord } from "@/lib/bills";
 import { formatDueLabel, formatPaid, todayInZone } from "@/lib/dates";
-import { formatMoney } from "@/lib/money";
+import { formatInterestRate, formatMoney } from "@/lib/money";
 import { safePayUrl } from "@/lib/validators";
 import { cn } from "cn";
 
@@ -35,7 +35,9 @@ export function BillCard({
         <div>
           <h2 className="text-xl font-semibold tracking-tight">{bill.name}</h2>
           <p className="mt-1 text-base text-muted-foreground">Due {formatDueLabel(bill.nextDue, todayInZone())}</p>
-          {bill.paidFrom ? (
+          {bill.paidAt && bill.fundedFrom ? (
+            <p className="mt-1 text-sm text-muted-foreground">Paid from {bill.fundedFrom}</p>
+          ) : bill.paidFrom ? (
             <p className="mt-1 text-sm text-muted-foreground">Paid from {bill.paidFrom}</p>
           ) : null}
         </div>
@@ -56,6 +58,12 @@ export function BillCard({
         </div>
       </div>
       <p className="mt-3 text-2xl font-semibold tabular-nums">{formatMoney(bill.amountCents)}</p>
+      {bill.loanBalanceCents != null || bill.interestMilliBps != null ? (
+        <p className="mt-1 text-sm text-muted-foreground">
+          {bill.loanBalanceCents != null ? `Loan ${formatMoney(bill.loanBalanceCents)}` : "Loan"}
+          {formatInterestRate(bill.interestMilliBps) ? ` · ${formatInterestRate(bill.interestMilliBps)}` : ""}
+        </p>
+      ) : null}
       {bill.paidAt ? (
         <p className="mt-1 text-sm text-muted-foreground">Paid {formatPaid(bill.paidAt)}</p>
       ) : null}

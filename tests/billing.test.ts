@@ -5,7 +5,15 @@ import { chartCoordinates } from "../lib/chart.ts";
 import { daysInMonth } from "../lib/dates.ts";
 import { sessionCookieOptions } from "../lib/auth.ts";
 import { isBlockedSignupPath } from "../lib/http.ts";
-import { parseAmountToCents, parsePayUrl } from "../lib/validators.ts";
+import { formatInterestRate } from "../lib/money.ts";
+import { parseAmountToCents, parseInterestMilliBps, parsePayUrl } from "../lib/validators.ts";
+
+test("interest rate stores 6.625 percent as milli-bps", () => {
+  assert.equal(parseInterestMilliBps("6.625"), 6625);
+  assert.equal(parseInterestMilliBps("6.625%"), 6625);
+  assert.equal(formatInterestRate(6625), "6.625%");
+  assert.equal(parseInterestMilliBps(""), null);
+});
 
 test("bill status follows the current month", () => {
   const today = { year: 2026, month: 3, day: 10 };

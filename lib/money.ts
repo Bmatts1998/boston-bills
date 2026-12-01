@@ -40,3 +40,14 @@ export function formatAmountInput(cents: number | null): string {
   if (fraction === 0) return String(dollars);
   return `${dollars}.${String(fraction).padStart(2, "0")}`;
 }
+
+export function formatInterestRate(milliBps: number | null): string | null {
+  if (milliBps == null) return null;
+  const text = (milliBps / 1000).toFixed(3).replace(/\.0+$/, "").replace(/(\..*?)0+$/, "$1");
+  return `${text}%`;
+}
+
+export function formatInterestInput(milliBps: number | null): string {
+  const rate = formatInterestRate(milliBps);
+  return rate ? rate.replace(/%$/, "") : "";
+}

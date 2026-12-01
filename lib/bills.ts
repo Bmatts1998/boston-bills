@@ -14,6 +14,9 @@ export type BillRecord = {
   payUrl: string | null;
   autopay: boolean;
   paidFrom: string | null;
+  fundedFrom: string | null;
+  loanBalanceCents: number | null;
+  interestMilliBps: number | null;
   paidAt: string | null;
   startsOn: string | null;
 };
@@ -26,6 +29,9 @@ type BillRow = {
   pay_url: string | null;
   autopay: boolean;
   paid_from: string | null;
+  funded_from: string | null;
+  loan_balance_cents: string | null;
+  interest_milli_bps: number | string | null;
   paid_at: Date | null;
   starts_on: string | Date | null;
 };
@@ -39,6 +45,9 @@ function toBill(row: BillRow): BillRecord {
     payUrl: row.pay_url,
     autopay: row.autopay,
     paidFrom: row.paid_from,
+    fundedFrom: row.funded_from,
+    loanBalanceCents: row.loan_balance_cents == null ? null : Number(row.loan_balance_cents),
+    interestMilliBps: row.interest_milli_bps == null ? null : Number(row.interest_milli_bps),
     paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
     startsOn: parseISODate(row.starts_on) ? isoDate(parseISODate(row.starts_on) as YMD) : null,
   };
@@ -123,10 +132,18 @@ export async function listBills(
     await applyAutopay(ownerId, year, month, current);
   }
   const result = await getPool().query<BillRow>(
-    `SELECT b.id, b.name, b.amount_cents, b.due_day, b.pay_url, b.autopay, b.paid_from, p.paid_at, b.starts_on
+    `SELECT b.id, b.name, b.amount_cents, b.due_day, b.pay_url, b.autopay, b.paid_from,
+            b.loan_balance_cents, b.interest_milli_bps, b.starts_on, p.paid_at,
+            CASE
+              WHEN p.cash_account_id IS NOT NULL THEN ca.name
+              WHEN p.credit_charge_id IS NOT NULL THEN COALESCE(NULLIF(b.paid_from, ''), 'Credit card')
+              ELSE NULL
+            END AS funded_from
      FROM bills b
      LEFT JOIN payments p
        ON p.bill_id = b.id AND p.year = $1 AND p.month = $2
+     LEFT JOIN cash_accounts ca
+       ON ca.id = p.cash_account_id
      WHERE b.user_id = $3`,
     [year, month, ownerId],
   );
@@ -137,7 +154,9 @@ export async function getBill(user: User, id: string): Promise<BillRecord | null
   if (!isUuid(id)) return null;
   if (!canManageBudget(user)) return null;
   const result = await getPool().query<BillRow>(
-    `SELECT id, name, amount_cents, due_day, pay_url, autopay, paid_from, NULL::timestamptz AS paid_at, starts_on
+    `SELECT id, name, amount_cents, due_day, pay_url, autopay, paid_from,
+            loan_balance_cents, interest_milli_bps,
+            NULL::text AS funded_from, NULL::timestamptz AS paid_at, starts_on
      FROM bills WHERE id = $1 AND user_id = $2`,
     [id, user.id],
   );
@@ -155,33 +174,68 @@ export async function saveBill(
     payUrl: string | null;
     autopay: boolean;
     paidFrom: string | null;
-  },
+      loanBalanceCents?: number | null;
+      interestMilliBps?: number | null;
+    },
 ): Promise<void> {
   assertBudgetUser(user);
+  const hasLoan = input.loanBalanceCents !== undefined || input.interestMilliBps !== undefined;
+  const loanBalance = input.loanBalanceCents === undefined ? null : input.loanBalanceCents;
+  const interest = input.interestMilliBps === undefined ? null : input.interestMilliBps;
   if (input.id) {
     if (!isUuid(input.id)) throw new NotFoundError();
-    const result = await getPool().query(
-      `UPDATE bills
-       SET name = $1, amount_cents = $2, due_day = $3, pay_url = $4, autopay = $5, paid_from = $6
-       WHERE id = $7 AND user_id = $8`,
-      [
-        input.name,
-        input.amountCents,
-        input.dueDay,
-        input.payUrl,
-        input.autopay,
-        input.paidFrom,
-        input.id,
-        user.id,
-      ],
-    );
+    const result = hasLoan
+      ? await getPool().query(
+          `UPDATE bills
+           SET name = $1, amount_cents = $2, due_day = $3, pay_url = $4, autopay = $5, paid_from = $6,
+               loan_balance_cents = $9, interest_milli_bps = $10
+           WHERE id = $7 AND user_id = $8`,
+          [
+            input.name,
+            input.amountCents,
+            input.dueDay,
+            input.payUrl,
+            input.autopay,
+            input.paidFrom,
+            input.id,
+            user.id,
+            loanBalance,
+            interest,
+          ],
+        )
+      : await getPool().query(
+          `UPDATE bills
+           SET name = $1, amount_cents = $2, due_day = $3, pay_url = $4, autopay = $5, paid_from = $6
+           WHERE id = $7 AND user_id = $8`,
+          [
+            input.name,
+            input.amountCents,
+            input.dueDay,
+            input.payUrl,
+            input.autopay,
+            input.paidFrom,
+            input.id,
+            user.id,
+          ],
+        );
     if ((result.rowCount ?? 0) === 0) throw new NotFoundError();
     return;
   }
   await getPool().query(
-    `INSERT INTO bills (user_id, name, amount_cents, due_day, pay_url, autopay, paid_from, starts_on)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date)`,
-    [user.id, input.name, input.amountCents, input.dueDay, input.payUrl, input.autopay, input.paidFrom, isoDate(todayInZone())],
+    `INSERT INTO bills (user_id, name, amount_cents, due_day, pay_url, autopay, paid_from, starts_on, loan_balance_cents, interest_milli_bps)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10)`,
+    [
+      user.id,
+      input.name,
+      input.amountCents,
+      input.dueDay,
+      input.payUrl,
+      input.autopay,
+      input.paidFrom,
+      isoDate(todayInZone()),
+      hasLoan ? loanBalance : null,
+      hasLoan ? interest : null,
+    ],
   );
 }
 

@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import type { BillRecord } from "@/lib/bills";
 import { ordinal } from "@/lib/dates";
 import type { ActionState } from "@/lib/errors";
-import { formatAmountInput } from "@/lib/money";
+import { formatAmountInput, formatInterestInput } from "@/lib/money";
 import { saveBillAction } from "@/app/(app)/actions";
 
 const empty: ActionState = {};
@@ -43,6 +43,32 @@ export function BillForm({ bill }: { bill?: BillRecord }) {
           inputMode="decimal"
           defaultValue={formatAmountInput(bill?.amountCents ?? null)}
           placeholder="Leave blank if you don’t know yet"
+          className="text-base"
+        />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="loanBalance" className="text-base">
+          Loan balance
+        </Label>
+        <Input
+          id="loanBalance"
+          name="loanBalance"
+          inputMode="decimal"
+          defaultValue={formatAmountInput(bill?.loanBalanceCents ?? null)}
+          placeholder="Leave blank if this isn’t a loan"
+          className="text-base"
+        />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="interestRate" className="text-base">
+          Interest rate
+        </Label>
+        <Input
+          id="interestRate"
+          name="interestRate"
+          inputMode="decimal"
+          defaultValue={formatInterestInput(bill?.interestMilliBps ?? null)}
+          placeholder="6.625"
           className="text-base"
         />
       </div>

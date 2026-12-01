@@ -191,6 +191,10 @@ test("marking a bill paid deducts from the chosen account or creates a card char
       (row) => row.name === "Personal checking",
     );
     assert.equal(checkingAfter?.balanceCents, 2000);
+    const paidPhone = (await bills.listBills(owner, today.year, today.month)).find((row) => row.name === "Phone");
+    assert.ok(paidPhone?.paidAt);
+    assert.equal(paidPhone.amountCents, 8000);
+    assert.equal(paidPhone.fundedFrom, "Personal checking");
 
     await bills.setBillPaid(owner, phone.id, false, today.year, today.month);
     const afterUndo = await networth.loadNetWorth(owner);
@@ -381,6 +385,59 @@ test("listBills still loads when an autopay bill cannot be funded", async () => 
         (row) => row.name === "Business checking",
       )?.balanceCents,
       31_053,
+    );
+  } finally {
+    const { closePool } = await import("../lib/db.ts");
+    await closePool();
+  }
+});
+
+test("listBills shows the cycle amount, paid status, funding account, and loan fields", async () => {
+  const ctx = await setup();
+  try {
+    const { bills, cards, networth, owner, todayInZone } = ctx;
+    const today = todayInZone();
+    await networth.saveCash(owner, {
+      name: "Business money market",
+      balanceCents: 5_000_000,
+      accountKind: "Money market",
+      apyBps: null,
+      notes: null,
+    });
+    const mm = (await cards.listPayFromAccounts(owner.id)).find((row) => row.name === "Business money market");
+    assert.ok(mm);
+    await bills.saveBill(owner, {
+      name: "House payment",
+      amountCents: 353_479,
+      dueDay: today.day,
+      payUrl: null,
+      autopay: false,
+      paidFrom: "Personal checking",
+      loanBalanceCents: 47_783_418,
+      interestMilliBps: 6625,
+    });
+    const unpaid = (await bills.listBills(owner, today.year, today.month)).find(
+      (row) => row.name === "House payment",
+    );
+    assert.ok(unpaid);
+    assert.equal(unpaid.amountCents, 353_479);
+    assert.equal(unpaid.loanBalanceCents, 47_783_418);
+    assert.equal(unpaid.interestMilliBps, 6625);
+    assert.equal(unpaid.paidAt, null);
+    assert.equal(unpaid.fundedFrom, null);
+
+    await bills.setBillPaid(owner, unpaid.id, true, today.year, today.month, mm.id);
+    const paid = (await bills.listBills(owner, today.year, today.month)).find(
+      (row) => row.name === "House payment",
+    );
+    assert.ok(paid?.paidAt);
+    assert.equal(paid.amountCents, 353_479);
+    assert.equal(paid.fundedFrom, "Business money market");
+    assert.equal(paid.loanBalanceCents, 47_783_418);
+    assert.equal(
+      (await cards.listPayFromAccounts(owner.id)).find((row) => row.name === "Business money market")
+        ?.balanceCents,
+      5_000_000 - 353_479,
     );
   } finally {
     const { closePool } = await import("../lib/db.ts");
